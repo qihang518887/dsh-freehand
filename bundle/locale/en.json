@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "FreeHand",
+    "description": "Adds a FreeHand agent preset: the model gets one bash tool and a transcript file it edits itself, and no automatic compaction. Pick FreeHand when starting a session. Bash runs under the DSH permission policy, so on Windows only full access works.",
+    "detail": "docs/DETAIL.md"
+  }
+}

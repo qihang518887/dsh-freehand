@@ -1,0 +1,43 @@
+{
+  "name": "@local/dsh-freehand-preset",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FreeHand agent preset: the original minimal prompt, one bash tool, and a transcript the model edits.",
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./bash-login.cjs": "./bash-login.cjs",
+    "./plugin.cjs": "./plugin.cjs",
+    "./tools-only.cjs": "./tools-only.cjs"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "dsh-require.cjs",
+    "bash-login.cjs",
+    "context.cjs",
+    "plugin.cjs",
+    "tools-only.cjs",
+    "transcript.cjs",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-bash-sandbox": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.2"
+  }
+}

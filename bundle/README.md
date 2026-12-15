@@ -1,0 +1,59 @@
+# FreeHand preset for DeepSeek Harness
+
+A DSH bundle that adds one agent preset. The model gets the original FreeHand system prompt, one
+`bash` tool, and a transcript file it edits itself; there is no automatic compaction.
+
+- **Preset id:** `freehand`, shown as **FreeHand** in the new-session preset list.
+- **Model-facing tools:** `bash` only. The Host's own fallback shell tool stays registered at the
+  root but is masked inside this preset's scope.
+- **Bash:** `bash -lc`, the way the original runs it, under the DSH permission policy. On Windows
+  only **full access** works; the confined modes fail closed (see the note in `cordis.patch.yml`).
+- **History:** the model reads and writes `$DSH_HOME/freehand/transcripts/<hex session id>/transcript.json`
+  with its own bash tool. The Host validates each edit, writes one native replacement event, and
+  leaves the original session log replayable.
+
+## Install
+
+You need only the delivered archive, `local-dsh-freehand-preset-0.1.0.tgz` — no source checkout,
+no package manager, and no network access. Every file the bundle needs is inside it, and the
+Harness packages it imports are resolved from the running DSH installation.
+
+In DSH, open **Plugins** > **Add plugin** and give it the absolute path of either:
+
+- the `.tgz` itself, or
+- the `package` directory after extracting the archive, e.g.
+  `tar -xzf local-dsh-freehand-preset-0.1.0.tgz -C <somewhere>` and pick
+  `<somewhere>/package`.
+
+The archive's single top-level entry is `package/`; that directory is the bundle root, and it is
+the one to select. Do not point at its parent, which holds no `package.json`.
+
+Installing a bundle runs plugin code in the Host process, so it needs full access or an approval.
+The package stays `private` in its manifest: it is installed from a local path, never from a
+registry.
+
+Start a new session and pick **FreeHand** in the preset list. Existing sessions keep the preset
+they started with.
+
+## What is in the package
+
+| File | Purpose |
+| --- | --- |
+| `package.json` | Manifest: bundle patch, `engines.dsh`, display exports, peer DSH packages. |
+| `cordis.patch.yml` | Inserts the `preset-freehand` row: persona, isolated bash realm, tool mask, context plugin. |
+| `plugin.cjs` | Host entry of the preset: transcript store, expansion hook, the two prompt variables. |
+| `context.cjs` | Snapshot/commit/expand logic and the `llm/stream` interception. |
+| `transcript.cjs` | Per-session transcript directory, atomic writes, rejected-edit retention. |
+| `bash-login.cjs` | `bash -lc` subclass of the sandboxed Bash executor. |
+| `tools-only.cjs` | Masks inherited tool names so only `bash` is visible in this preset. |
+| `dsh-require.cjs` | Resolves a DSH package from the running Host. |
+| `locale/*.json` | Plugin Manager title, description and detail document. |
+| `icon.svg`, `docs/` | Icon and the single feature image for the bundle's detail page. |
+| `LICENSE`, `NOTICE` | License for this package, and the attribution of the FreeHand prompt. |
+
+## Verify an extracted copy
+
+The package ships only runtime files and display resources, so it carries no tests. Its offline
+regression suite — the preset declaration, the single-tool contract, real `bash` execution, and
+the install-time check that unpacks the archive into a throwaway profile — lives in the
+development checkout, which is not part of this archive.

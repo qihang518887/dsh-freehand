@@ -1,0 +1,38 @@
+'use strict'
+// Host side of the FreeHand preset: one editable transcript per Session and the two prompt
+// variables the original prompt names. Delete the bundle and nothing else changes.
+const os = require('node:os')
+const path = require('node:path')
+
+// The two runtime modules sit beside this file in the installed package.
+const dshRequire = require('./dsh-require.cjs')
+const { plugin } = require('./context.cjs')
+const { create } = require('./transcript.cjs')
+
+const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+
+module.exports = {
+  name: 'freehand-context',
+  inject: ['llm', 'sessions', 'systemPrompt'],
+  apply(ctx, config = {}) {
+    const { isAgentLoopRequest } = dshRequire('@deepseek-ai/dsh-llm')
+    const store = create(config.root ?? path.join(home, 'freehand', 'transcripts'))
+    const preset = config.preset ?? 'freehand'
+    // Bound to this preset's own Sessions by the id the session header recorded, so a conversation
+    // composed from another preset is never touched. Disposing the bundle disposes the listener.
+    ctx.plugin(plugin({
+      isAgentLoopRequest,
+      store,
+      preset,
+      status: config.status !== false,
+      resolve: id => ctx.sessions.get(id),
+    }))
+    // `{{transcript_path}}` in the preset prompt resolves to this Session's own file.
+    // Naming a path creates nothing, so prompt assembly never writes to disk.
+    ctx.systemPrompt.variable('transcript_path', ({ session }) =>
+      session ? path.join(store.path(session.id), 'transcript.json') : undefined)
+    // The original passes the provider's own image-part shape here; the host format is used
+    // once image input is supported for an edited transcript.
+    ctx.systemPrompt.variable('image_part', () => '{"type":"image","path":"<image path>"}')
+  },
+}

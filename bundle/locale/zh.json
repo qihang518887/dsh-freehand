@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "FreeHand",
+    "description": "新增 FreeHand 预设：模型只拿到一个 bash 工具和一份可自行编辑的 transcript，没有自动压缩。新建会话时选择 FreeHand。Bash 走 DSH 的权限策略，因此 Windows 上仅完全访问模式可用。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

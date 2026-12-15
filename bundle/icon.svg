@@ -1,0 +1,13 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="7" y="5" width="22" height="26" rx="3.5" fill="url(#freehand-page)" />
+  <path d="M12 11.5H20" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" />
+  <path d="M12 17H24" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" />
+  <path d="M12 22.5L14.6 24.6L12 26.7" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M18 24.6H24" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" />
+  <defs>
+    <linearGradient id="freehand-page" x1="8" y1="5" x2="28" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6FB2EE" />
+      <stop offset="1" stop-color="#3E58D6" />
+    </linearGradient>
+  </defs>
+</svg>

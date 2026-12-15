@@ -1,0 +1,50 @@
+# NOTICE
+
+## FreeHand system prompt
+
+The `prefix` text of the `persona` row in `cordis.patch.yml` is the FreeHand
+system prompt, reproduced verbatim apart from the two substitutions FreeHand
+itself makes at run time (`{{transcript_path}}` and `{{image_part}}` in place of
+its own placeholders).
+
+- Source: FreeHand, `src/freehand/prompt.md`
+  <https://github.com/microsoft/FreeHand>
+- Copyright (c) Microsoft Corporation
+- License: MIT
+
+The full text of that license, as shipped by FreeHand, follows:
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Everything else
+
+The Cordis plugin code (`context.cjs`, `plugin.cjs`, `transcript.cjs`,
+`bash-login.cjs`, `tools-only.cjs`, `dsh-require.cjs`), the icon and the detail
+image in this package are original work under the MIT license in `LICENSE`.
+
+`bash-login.cjs` subclasses `@deepseek-ai/dsh-bash-sandbox` and `plugin.cjs`
+calls `@deepseek-ai/dsh-llm`; both packages belong to DeepSeek Harness and are
+neither bundled nor redistributed here — they are resolved from the running
+DSH installation.

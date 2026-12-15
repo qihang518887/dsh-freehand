@@ -1,0 +1,84 @@
+# FreeHand agent preset: the original minimal prompt, one tool, and a history the model edits.
+#
+# Nothing here is installed automatically. Install this package with `plugin_manager`
+# (`install_bundle`, target = this directory or the packed `.tgz`) and select the preset for a
+# new session; see README.md.
+#
+# Deliberate omissions, all of them required by the design:
+#   * no compaction group — the host configuration disables its own compaction rows and every
+#     shipped preset mounts a backend; a preset without one has no automatic condensation, so
+#     the model owns its context;
+#   * no file, search, skill, todo, plan, subagent, workflow, web or MCP rows — the model gets
+#     `bash` and nothing else;
+#   * no runtime-context providers — the prompt is the whole system prompt, as in the original.
+#
+# The preset owns its own Bash executor inside an isolated `shell` realm instead of borrowing the
+# host's `ctx.shell`: the host mounts the Bash executor on POSIX and the PowerShell executor on
+# win32, so a preset that only declared `tool-bash` would run PowerShell under a Bash name there.
+# Mounting the sandboxed executor here keeps the DSH permission modes in force on both platforms —
+# the executor refuses to run unconfined, it never falls back to `dsh-bash-local`.
+#
+# Measured boundary (DSH 0.3.0-rc.2, Git for Windows bash 5.3.15): under `read-only` and
+# `workspace-write` the Windows ACL runner cannot start any MSYS program — bash exits 0xC0000142
+# with "couldn't create signal pipe, Win32 error 5" — because an MSYS process opens a named-pipe
+# client, which the WRITE_RESTRICTED token denies even for a pipe the same process created. Native
+# children (cmd, pwsh, node) run confined and are denied writes outside the workspace, so the
+# boundary is MSYS, not this preset. Under `danger-full-access` the provider is never consulted and
+# Git Bash runs normally. The confined modes therefore fail closed with a readable error instead of
+# silently running unconfined. Windows is supported under `danger-full-access` only.
+#
+# Row names inside `config.plugins` are NOT anchored beside this file: the patch parser only turns
+# a relative name into a file URL for the rows it inserts at the top level, and a preset
+# declaration is one such row whose own `plugins` list is opaque to it. A nested relative name
+# would therefore resolve against the *profile* directory, so the three local rows name this
+# package instead (`@local/dsh-freehand-preset/<file>`), which resolves through the installed copy
+# from the profile and from an unpacked directory alike.
+- insert:
+    - id: preset-freehand
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: freehand
+        name: FreeHand
+        description: Manages its own context through one editable transcript and one bash tool.
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # The original prompt, verbatim apart from the two substitutions the original makes
+              # at run time. `test-preset.cjs` compares this text with the upstream file.
+              prefix: |-
+                You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+
+                Tool: bash.
+
+                Your editable context is stored in {{transcript_path}}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as {{image_part}} to {{transcript_path}}; you will see it on the next turn.
+
+                After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
+              complete: true
+              includeRuntimeContext: false
+          # `isolate` gives this preset its own `ctx.shell`, so the host's PowerShell executor on
+          # win32 stays exactly where it is and the preset's Bash tool resolves this executor.
+          - id: freehand-shell
+            name: cordis:group
+            group: true
+            isolate:
+              shell: true
+            config:
+              - id: bash-sandbox
+                # `bash -lc`, as the original runs it. DSH hardcodes `-c` in both executors and
+                # takes no flag for it, so this subclass changes only that flag; see bash-login.cjs.
+                name: '@local/dsh-freehand-preset/bash-login.cjs'
+              - id: tool-bash
+                name: '@deepseek-ai/dsh-tool-bash'
+          # The host's own fallback shell tool stays registered at the root; this row masks it for
+          # this preset's scope only, so the model sees `bash` and nothing else.
+          - id: freehand-tools-only
+            name: '@local/dsh-freehand-preset/tools-only.cjs'
+          - id: freehand-context
+            name: '@local/dsh-freehand-preset/plugin.cjs'
+            config:
+              # The preset id this bundle binds to; a Session composed from another preset is
+              # never expanded, exported or rolled back.
+              preset: freehand
+              status: true

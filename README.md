@@ -1,0 +1,78 @@
+# dsh-freehand
+
+在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.0。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
+
+## 安装
+
+1. 下载并解压本仓库或克隆到本地，确保 `bash` 可用（Windows 已测试 Git Bash）。
+2. 在 DSH 的「插件 → 添加插件」选择仓库中的 **`bundle` 子目录**，不是仓库根目录或压缩包。链接安装后请保留该目录。DSH 可能需要联网校验已有依赖。
+3. 新建会话，选择 **FreeHand**。已在 DSH Desktop 0.3.0-rc.2 验证本地安装和预设注册，真实模型端到端行为尚未验证。
+
+**Windows 仅支持完全访问模式。** Bash 命令以当前用户权限执行，可能修改工作区外的文件。仅在可信环境使用，预设不会自行更改权限。
+
+## 复测
+
+在 DSH PowerShell 工具环境中，从本目录执行；使用桌面版内置模块，不安装依赖、不访问真实模型。每次在本目录创建独立测试目录，运行完成后清理。
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE='1'
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test.cjs
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test.cjs --sqlite
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-bash.cjs
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-bash.cjs --sqlite
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-preset.cjs
+```
+
+两种存储后端分别运行路由测试和真实 Bash 文件编辑测试。模型为离线替身，恢复测试重建 Cordis 上下文，不重启桌面应用。
+
+预设测试还需在仓库同级放置原版 `FreeHand` 源码以比对提示词。启动插件无需原版源码。取消后的子进程清理尚未完整验证。
+
+## 打包与交付
+
+源码目录里 `bundle/` 就是包根；`pack.cjs` 按 `package.json` 的 `files` 生成 npm 兼容的 `.tgz`，不依赖 npm/pnpm，也不联网。
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE='1'
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\pack.cjs
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
+```
+
+- 产物：`dist/local-dsh-freehand-preset-0.1.0.tgz`（17 个文件，20 KB 量级）。
+- 归档用固定 mtime/mode/顺序写入，同一份 `bundle/` 两次构建字节一致；SHA256 只反映内容。
+- 当前产物 SHA256：`81ca622c75fa060d0a725fa871e76a2af5b4835a8e82697d4e68011db96272f5`（20,499 字节）。改动 `bundle/` 后必须重打包并更新这一行。
+- `test-package.cjs` **只读最终 `.tgz`**：解包到临时目录，装进合成 profile，再走真实 `loadProfileDirectory` → `PluginPackages`（宿主自身模块解析）→ Loader 导入 → `@deepseek-ai/dsh-agent-preset` 注册 → 建会话跑 `bash -lc` 并编辑 transcript。两种安装形态都跑：`copy`（tarball 安装，包在 profile 内）和 `link`（本地目录安装，包是链接根）。
+- 收到 `.tgz` 后请先解压，在 **Plugins** > **Add plugin** 里选择解压出的 `package/` 目录。
+
+安装形态影响依赖解析，这是实测结论：`copy` 形态下宿主会把裸 `@deepseek-ai/dsh-*` 请求路由到安装目录；`link` 形态下包是链接根，宿主只按 `peerDependencies` 声明过的名字路由。因此 `package.json` 必须声明 `@deepseek-ai/dsh-llm` 和 `@deepseek-ai/dsh-bash-sandbox` 为 peer，`test-package.cjs` 对此有断言。`dsh-require.cjs` 依次尝试裸请求、`DSH_INSTALL_DIR`、自身目录。
+
+预设声明里的本地行名必须是本包子路径（`@local/dsh-freehand-preset/plugin.cjs` 等），不能用 `./plugin.cjs`：补丁解析器只把**顶层**插入行的相对名转成文件 URL，`config.plugins` 里的相对名会被当作相对 profile 目录解析。
+
+## 数据流
+
+1. 模型响应前 `snapshot(session)` 记下历史前缀和版本。测试工具通过 JSON 往返编辑 `{revision, items}`，版本基准保留在宿主内。
+2. `commit` 校验前缀和工具配对，只对旧前缀写入一个原生替换事件。版本数据放在自定义消息来源的 `items` 字段。初始系统指令和新追加的工具轮次不参与替换。
+3. `llm/stream` 只为指定 FreeHand 会话的主请求展开历史，沿用当前供应商和模型重新调度，不注册虚拟供应商。原始事件不改写，使用 `isAppendSurfaceEvent` 可取出原始对话。重放不依赖编辑文件。
+
+## 边界
+
+重建运行时后按消息 ID 对齐未采纳编辑，无法确认时保留冲突副本。撤销候选只依赖宿主日志。窗口溢出时优先撤销候选；没有候选时最多请求一次无工具摘要，保留近期回合，失败则返回原错误。测试用脚本模拟摘要内容，不验证真实模型摘要质量。
+
+原生 `deriveMessages()` 仍看到占位消息，不等于下游展开后的请求。FreeHand 将自行估算上下文、处理溢出。离线测试挂载实际重试和用量模块，核对模拟限流、模型切换和返回用量，不代表真实费用或签名已经验证。重新调度会再次经过流式监听器，完整桌面插件共存、真实认证和附件仍待验证。
+
+验证范围为固定系统头、用户/助手文本和已有工具组。导出过滤消息来源和供应商回放状态；模拟 API 拒收时仅恢复候选所替换的部分，保留新增消息。每次修改持久化一份完整版本。图片、真实费用、并发多进程编辑和完整桌面安装未验收。
+
+## 包内结构
+
+`bundle/` 是包根，只放运行期文件与展示资源；测试、打包脚本和开发文档留在上一级，不进包。
+
+| 文件 | 作用 |
+| --- | --- |
+| `cordis.patch.yml` | 插入 `preset-freehand` 行：persona、隔离 bash realm、工具掩码、上下文插件。 |
+| `plugin.cjs` | 预设的宿主入口：transcript 存储、展开钩子、两个提示词变量。 |
+| `context.cjs` | 快照/提交/展开与 `llm/stream` 拦截。 |
+| `transcript.cjs` | 每会话目录、原子写、拒收文件留存。 |
+| `bash-login.cjs` | `bash -lc` 的沙箱执行器子类。 |
+| `tools-only.cjs` | 掩掉继承的工具名，只留 `bash`。 |
+| `dsh-require.cjs` | 从运行中的宿主解析 DSH 包。 |
+| `locale/`、`icon.svg`、`docs/` | 插件管理器的标题、说明、详情页与图标。 |
+| `LICENSE`、`NOTICE` | 本包许可，以及原版提示词的署名与许可。 |

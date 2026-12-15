@@ -1,0 +1,10 @@
+/test-run-*/
+/dist/
+node_modules/
+.env*
+*.jsonl
+*.sqlite*
+transcript.json
+.state/
+/AGENTS.md
+/代办.md
