@@ -5,7 +5,12 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 
 - **Preset id:** `freehand`, shown as **FreeHand** in the new-session preset list.
 - **Model-facing tools:** `bash` only. The Host's own fallback shell tool stays registered at the
-  root but is masked inside this preset's scope.
+  root but is masked inside this preset's scope; a provider that registers an Agent-scoped tool
+  (the desktop CUA provider's `cua_run_code`) is projected out of this scope's tool view as well.
+- **Preset ownership:** a blank session created under another preset and switched to FreeHand with
+  the native preset selector is owned by FreeHand from the selection onward; a session switched
+  away stops being touched. Ownership follows the session's current effective preset (including
+  recovery from the log), not the immutable creation header.
 - **Bash:** `bash -lc`, the way the original runs it, under the DSH permission policy. On Windows
   only **full access** works; the confined modes fail closed (see the note in `cordis.patch.yml`).
 - **History:** the model reads and writes `$DSH_HOME/freehand/transcripts/<hex session id>/transcript.json`
@@ -14,7 +19,7 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 
 ## Install
 
-You need only the delivered archive, `local-dsh-freehand-preset-0.1.0.tgz` — no source checkout,
+You need only the delivered archive, `local-dsh-freehand-preset-0.1.1.tgz` — no source checkout,
 no package manager, and no network access. Every file the bundle needs is inside it, and the
 Harness packages it imports are resolved from the running DSH installation.
 
@@ -22,7 +27,7 @@ In DSH, open **Plugins** > **Add plugin** and give it the absolute path of eithe
 
 - the `.tgz` itself, or
 - the `package` directory after extracting the archive, e.g.
-  `tar -xzf local-dsh-freehand-preset-0.1.0.tgz -C <somewhere>` and pick
+  `tar -xzf local-dsh-freehand-preset-0.1.1.tgz -C <somewhere>` and pick
   `<somewhere>/package`.
 
 The archive's single top-level entry is `package/`; that directory is the bundle root, and it is
@@ -41,11 +46,11 @@ they started with.
 | --- | --- |
 | `package.json` | Manifest: bundle patch, `engines.dsh`, display exports, peer DSH packages. |
 | `cordis.patch.yml` | Inserts the `preset-freehand` row: persona, isolated bash realm, tool mask, context plugin. |
-| `plugin.cjs` | Host entry of the preset: transcript store, expansion hook, the two prompt variables. |
+| `plugin.cjs` | Host entry of the preset: transcript store, current-preset binding, expansion hook, the two prompt variables. |
 | `context.cjs` | Snapshot/commit/expand logic and the `llm/stream` interception. |
 | `transcript.cjs` | Per-session transcript directory, atomic writes, rejected-edit retention. |
 | `bash-login.cjs` | `bash -lc` subclass of the sandboxed Bash executor. |
-| `tools-only.cjs` | Masks inherited tool names so only `bash` is visible in this preset. |
+| `tools-only.cjs` | Keeps only `bash` visible in this preset's scope: masks inherited tool names and projects out Agent-scoped registrations. |
 | `dsh-require.cjs` | Resolves a DSH package from the running Host. |
 | `locale/*.json` | Plugin Manager title, description and detail document. |
 | `icon.svg`, `docs/` | Icon and the single feature image for the bundle's detail page. |

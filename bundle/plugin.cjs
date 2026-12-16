@@ -13,18 +13,24 @@ const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
 
 module.exports = {
   name: 'freehand-context',
-  inject: ['llm', 'sessions', 'systemPrompt'],
+  inject: ['llm', 'sessions', 'systemPrompt', 'agentPresets'],
   apply(ctx, config = {}) {
     const { isAgentLoopRequest } = dshRequire('@deepseek-ai/dsh-llm')
     const store = create(config.root ?? path.join(home, 'freehand', 'transcripts'))
     const preset = config.preset ?? 'freehand'
-    // Bound to this preset's own Sessions by the id the session header recorded, so a conversation
-    // composed from another preset is never touched. Disposing the bundle disposes the listener.
+    // Bound to this preset's own Sessions by the preset they currently run, not the creation
+    // header: a blank session created as another preset can be switched here with the native
+    // `select`, and one switched away must stop being ours. Disposing the bundle disposes the
+    // listener.
     ctx.plugin(plugin({
       isAgentLoopRequest,
       store,
       preset,
       status: config.status !== false,
+      accept: id => {
+        const session = ctx.sessions.get(id)
+        return session !== undefined && ctx.agentPresets.presetForSession(session) === preset
+      },
       resolve: id => ctx.sessions.get(id),
     }))
     // `{{transcript_path}}` in the preset prompt resolves to this Session's own file.

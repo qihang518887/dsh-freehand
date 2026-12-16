@@ -1,6 +1,6 @@
 # dsh-freehand
 
-在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.0。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
+在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.1。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
 
 ## 安装
 
@@ -25,6 +25,8 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-preset.cjs
 
 两种存储后端分别运行路由测试和真实 Bash 文件编辑测试。模型为离线替身，恢复测试重建 Cordis 上下文，不重启桌面应用。
 
+另有两项桌面共存回归：`test-m4.cjs` 覆盖「空白 standard 会话经原生 `select` 切到 freehand」及直接创建 FreeHand 的阳性对照：下游请求前 transcript 已存在、真实 Bash 写入的随机记忆到达下一次下游请求、删除后消失，并验证切出、其他会话与从日志恢复；`test-cua.cjs` 挂载桌面 CUA 共享提供方（合成后端，不启动原生 helper），验证 standard 仍保留 `cua_run_code`，而直接创建及切换得到的 FreeHand 会话只暴露 `bash`。两者都用隔离临时目录和合成数据。
+
 预设测试还需在仓库同级放置原版 `FreeHand` 源码以比对提示词。启动插件无需原版源码。取消后的子进程清理尚未完整验证。
 
 ## 打包与交付
@@ -37,9 +39,9 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\pack.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 ```
 
-- 产物：`dist/local-dsh-freehand-preset-0.1.0.tgz`（17 个文件，20 KB 量级）。
+- 产物：`dist/local-dsh-freehand-preset-0.1.1.tgz`（17 个文件，20 KB 量级）。上一版 `dist/local-dsh-freehand-preset-0.1.0.tgz` 保留在原处，便于对照或回退。
 - 归档用固定 mtime/mode/顺序写入，同一份 `bundle/` 两次构建字节一致；SHA256 只反映内容。
-- 当前产物 SHA256：`81ca622c75fa060d0a725fa871e76a2af5b4835a8e82697d4e68011db96272f5`（20,499 字节）。改动 `bundle/` 后必须重打包并更新这一行。
+- 当前产物 SHA256：`413cb7ff62a2c011b0b068c88f24ee2b1c4bca0c928d52102252209b5634d8ec`（21,224 字节）。改动 `bundle/` 后必须重打包并更新这一行。
 - `test-package.cjs` **只读最终 `.tgz`**：解包到临时目录，装进合成 profile，再走真实 `loadProfileDirectory` → `PluginPackages`（宿主自身模块解析）→ Loader 导入 → `@deepseek-ai/dsh-agent-preset` 注册 → 建会话跑 `bash -lc` 并编辑 transcript。两种安装形态都跑：`copy`（tarball 安装，包在 profile 内）和 `link`（本地目录安装，包是链接根）。
 - 收到 `.tgz` 后请先解压，在 **Plugins** > **Add plugin** 里选择解压出的 `package/` 目录。
 
@@ -51,7 +53,7 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 
 1. 模型响应前 `snapshot(session)` 记下历史前缀和版本。测试工具通过 JSON 往返编辑 `{revision, items}`，版本基准保留在宿主内。
 2. `commit` 校验前缀和工具配对，只对旧前缀写入一个原生替换事件。版本数据放在自定义消息来源的 `items` 字段。初始系统指令和新追加的工具轮次不参与替换。
-3. `llm/stream` 只为指定 FreeHand 会话的主请求展开历史，沿用当前供应商和模型重新调度，不注册虚拟供应商。原始事件不改写，使用 `isAppendSurfaceEvent` 可取出原始对话。重放不依赖编辑文件。
+3. `llm/stream` 只为当前有效预设是 FreeHand 的会话主请求展开历史（由原生 `agentPresets.presetForSession(session)` 读取，含空白会话经原生 `select` 的切换与日志恢复；不读静态创建 header），沿用当前供应商和模型重新调度，不注册虚拟供应商。原始事件不改写，使用 `isAppendSurfaceEvent` 可取出原始对话。重放不依赖编辑文件。
 
 ## 边界
 
@@ -68,11 +70,11 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 | 文件 | 作用 |
 | --- | --- |
 | `cordis.patch.yml` | 插入 `preset-freehand` 行：persona、隔离 bash realm、工具掩码、上下文插件。 |
-| `plugin.cjs` | 预设的宿主入口：transcript 存储、展开钩子、两个提示词变量。 |
+| `plugin.cjs` | 预设的宿主入口：transcript 存储、按当前有效预设绑定会话、展开钩子、两个提示词变量。 |
 | `context.cjs` | 快照/提交/展开与 `llm/stream` 拦截。 |
 | `transcript.cjs` | 每会话目录、原子写、拒收文件留存。 |
 | `bash-login.cjs` | `bash -lc` 的沙箱执行器子类。 |
-| `tools-only.cjs` | 掩掉继承的工具名，只留 `bash`。 |
+| `tools-only.cjs` | 只留 `bash`：用 `restrict()` 掩掉继承的 Host 工具，并用按作用域的主机注册表投影掉注册在该 Agent 自身作用域的提供方工具（如桌面 CUA 的 `cua_run_code`），不改 Host 与其他预设。 |
 | `dsh-require.cjs` | 从运行中的宿主解析 DSH 包。 |
 | `locale/`、`icon.svg`、`docs/` | 插件管理器的标题、说明、详情页与图标。 |
 | `LICENSE`、`NOTICE` | 本包许可，以及原版提示词的署名与许可。 |

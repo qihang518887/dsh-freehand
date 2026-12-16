@@ -25,7 +25,7 @@ const { pathToFileURL } = require('node:url')
 
 const here = __dirname
 const archive = process.argv[2] === undefined
-  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.0.tgz')
+  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.1.tgz')
   : path.resolve(process.argv[2])
 
 const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
@@ -273,6 +273,47 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
       `[${form}] the edited history reaches the model: ` + messages.join(' | '))
     assert.ok(!messages.some(value => value.includes('PLAINTEXT-ALPHA')),
       `[${form}] the replaced text is gone from the request: ` + messages.join(' | '))
+
+    // Dynamic binding: a blank session created under another preset and switched to FreeHand
+    // with the native selector must be owned by the installed bundle, and an unrelated session
+    // must keep its own tools and get no FreeHand transcript.
+    const standardRow = {
+      id: 'standard',
+      name: 'Standard',
+      order: 1,
+      plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'You are a synthetic standard agent.' } }],
+    }
+    await ctx.agentPresets.register(standardRow)
+    const switchedWorkspace = path.join(root, 'switched-workspace')
+    fs.mkdirSync(switchedWorkspace, { recursive: true })
+    const switched = await ctx.agents.create({
+      sessionId: 'installed-standard-blank',
+      meta: { agentPreset: 'standard', cwd: switchedWorkspace },
+      agentOptions: { provider: 'scripted', model: 'model-a' },
+      setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'standard') },
+    })
+    assert.equal(ctx.agentPresets.composedPreset(switched.agent.ctx), 'standard')
+    assert.ok(ctx.tools.getAll(switched.agent).map(tool => tool.name).includes('pwsh'),
+      `[${form}] the blank standard session initially sees the Host tools`)
+    assert.equal(await ctx.agentPresets.select(switched.agent, 'freehand'), 'freehand')
+    assert.equal(ctx.agentPresets.presetForSession(switched.agent.session), 'freehand')
+    assert.equal(switched.agent.session.header.agentPreset, 'standard')
+    assert.deepEqual(ctx.tools.getAll(switched.agent).map(tool => tool.name), ['bash'],
+      `[${form}] the installed bundle masks other tools after switching`)
+    const switchedFile = path.join(transcriptRoot, Buffer.from('installed-standard-blank', 'utf8').toString('hex'), 'transcript.json')
+    adapter.plan.push(bashCall(`echo INSTALLED-SWITCHED && touch .installed-switched && pwd`), say('switched-done'))
+    const switchedBefore = adapter.catalogs.length
+    switched.agent.followup(createUserMessage({ source: { kind: 'user' }, content: text('run installed bash') }))
+    await switched.agent.whenIdle()
+    assert.ok(adapter.catalogs.length >= switchedBefore + 2, `[${form}] switched turn issued two downstream requests`)
+    assert.deepEqual(adapter.catalogs[switchedBefore], ['bash'],
+      `[${form}] the installed bundle exposes exactly bash on the switched session`)
+    assert.ok(fs.existsSync(switchedFile), `[${form}] the installed bundle exported the switched session transcript`)
+    assert.ok(fs.existsSync(path.join(switchedWorkspace, '.installed-switched')),
+      `[${form}] the installed bundle ran real Bash in the switched session workspace`)
+    const switchedMessages = adapter.messages.map(message => message.content.map(block => block.text ?? '').join(''))
+    assert.ok(switchedMessages.some(value => value.includes('INSTALLED-SWITCHED')),
+      `[${form}] the Bash tool result reaches the switched session's next request: ` + switchedMessages.map(v => v.slice(0, 160)).join(' | '))
   } finally {
     await ctx.fiber.dispose()
   }
