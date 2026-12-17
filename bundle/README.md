@@ -14,8 +14,13 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 - **Bash:** `bash -lc`, the way the original runs it, under the DSH permission policy. On Windows
   only **full access** works; the confined modes fail closed (see the note in `cordis.patch.yml`).
 - **History:** the model reads and writes `$DSH_HOME/freehand/transcripts/<hex session id>/transcript.json`
-  with its own bash tool. The Host validates each edit, writes one native replacement event, and
-  leaves the original session log replayable.
+  with its own bash tool. The system prompt names the file through the fixed shell variable
+  `$DSH_FREEHAND_TRANSCRIPT`; DSH's native managed shell environment sets it to the calling
+  FreeHand session's own file for each bash call. Sessions under other presets, including
+  Standard, do not receive the variable. The prompt text is therefore identical for every
+  FreeHand session, and a forked FreeHand child gets its own value for the same text. The Host
+  validates each edit, writes one native replacement event, and leaves the original session log
+  replayable.
 
 - **Images:** append `{"type":"image","path":"assets/example.png"}` to a user message's content. Use a local file inside the current workspace. Vision models receive native attachments; text-only models see placeholders.
 - **Usage:** the status line separates the current estimate from the last measured input. DSH totals exclude auxiliary summaries and are not a bill.
@@ -23,7 +28,7 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 
 ## Install
 
-Extract `local-dsh-freehand-preset-0.1.2.tgz`, then open **Plugins** > **Add plugin** and select
+Extract `local-dsh-freehand-preset-0.1.3.tgz`, then open **Plugins** > **Add plugin** and select
 the extracted `package` directory. Keep the directory if linked. DSH may need network access
 to check dependencies. Restart when prompted before verifying the new version.
 
@@ -35,7 +40,18 @@ The package stays `private` in its manifest: it is installed from a local path, 
 registry.
 
 Start a new session and pick **FreeHand** in the preset list. Existing sessions keep the preset
-they started with.
+they started with. Sessions created before 0.1.3 are not migrated; see the upgrade note below.
+
+## Upgrade from 0.1.2 or earlier
+
+Versions up to 0.1.2 wrote each session's absolute transcript path into its system prompt. 0.1.3
+keeps that prompt text fixed and resolves the path only in the bash environment. There is no
+migration for old sessions. Back up your DSH user data before upgrading — at least
+`$DSH_HOME/freehand/transcripts` and any session records you want to keep. After the upgrade,
+old FreeHand sessions (and forks previously made from them) must not be continued: on their
+first new turn DSH appends a reset system prompt because the text changed, and FreeHand refuses
+the request with `expected stable system head`. Start a new FreeHand session instead; new
+sessions and forks created from them use the fixed prompt from their first turn.
 
 ## What is in the package
 
@@ -43,7 +59,7 @@ they started with.
 | --- | --- |
 | `package.json` | Manifest: bundle patch, `engines.dsh`, display exports, peer DSH packages. |
 | `cordis.patch.yml` | Inserts the `preset-freehand` row: persona, isolated bash realm, tool mask, context plugin. |
-| `plugin.cjs` | Host entry of the preset: transcript store, current-preset binding, expansion hook, the two prompt variables. |
+| `plugin.cjs` | Host entry of the preset: transcript store, current-preset binding, expansion hook, prompt variables, and the shared managed-environment contributor. |
 | `context.cjs` | Snapshot/commit/expand logic and the `llm/stream` interception. |
 | `transcript.cjs` | Per-session transcript directory, atomic writes, rejected-edit retention. |
 | `bash-login.cjs` | `bash -lc` subclass of the sandboxed Bash executor. |

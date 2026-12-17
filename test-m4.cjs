@@ -30,15 +30,15 @@ const bashCall = (command, description) => ({
 const say = value => ({ blocks: [{ type: 'text', text: value }] })
 
 // The Bash write runs in the session workspace (where the side file proves it), then enters the
-// transcript directory the prompt named. It generates its own random memory, stores it in the side
-// file for the test to read, and inserts it as a user item in transcript.json. Neither the command
-// text nor stdout carries the random value, so a downstream request can only contain it by adopting
-// the edited file.
+// transcript directory named by the managed variable the prompt names. It generates its own
+// random memory, stores it in the side file for the test to read, and inserts it as a user
+// item in transcript.json. Neither the command text nor stdout carries the random value, so a
+// downstream request can only contain it by adopting the edited file.
 const WRITE_MEMORY = [
   'set -eu',
   'token=M4-$(od -An -N6 -tx1 /dev/urandom | tr -d " \\n")',
   'printf "%s" "$token" > .m4-memory-token',
-  'cd __TRANSCRIPT_DIR__',
+  'cd "$(dirname "$DSH_FREEHAND_TRANSCRIPT")"',
   'awk -v tok="$token" \'',
   '  /^ \\]$/ {',
   '    if (prev != "") print prev ","',
@@ -55,15 +55,13 @@ const WRITE_MEMORY = [
 // so it is printed unchanged and the next surviving item follows it.
 const DELETE_MEMORY = [
   'set -eu',
-  'cd __TRANSCRIPT_DIR__',
+  'cd "$(dirname "$DSH_FREEHAND_TRANSCRIPT")"',
   'awk \'',
   '  /^  \\{"id":"[^"]+","role":"user","content":\\[\\{"type":"text","text":"m4-memory:/ { if (prev != "") print prev; prev = ""; next }',
   '  { if (prev != "") print prev; prev = $0 }',
   '  END { if (prev != "") print prev }',
   '\' transcript.json > transcript.json.m4 && mv transcript.json.m4 transcript.json',
 ].join('\n')
-const shellQuote = value => "'" + value.replace(/'/g, "'\\''") + "'"
-
 /** Records the tool catalog, downstream messages, and whether the transcript already exists. */
 class Scripted extends LlmAdapter {
   constructor() {
@@ -169,23 +167,19 @@ async function main() {
     /** Run store -> recall -> forget against a session that is supposed to be FreeHand. */
     const exercise = async (label, agent, workspace) => {
       const file = transcriptOf(agent.session.id)
-      const namedDir = () => {
-        const prompt = adapter.calls.at(-1).messages[0].content[0].text
-        const match = /Your editable context is stored in (.+?)\. The framework writes it/.exec(prompt)
-        assert.ok(match, `${label}: the system prompt names the editable transcript`)
-        return path.dirname(match[1]).replace(/\\/g, '/')
-      }
       adapter.probe = () => fs.existsSync(file)
 
       // Turn 1: the model asks Bash to store a random memory in the editable transcript.
-      // The directory is the one the prompt names, which must be this session's redirected file.
-      const writeCommand = WRITE_MEMORY.replace('__TRANSCRIPT_DIR__', shellQuote(path.dirname(file).replace(/\\/g, '/')))
-      adapter.plan.push(bashCall(writeCommand, 'Store a synthetic memory in the editable transcript'), say('stored'))
+      // The script enters the directory the fixed managed variable names; it must be this
+      // session's redirected file for the memory to land in `file`.
+      adapter.plan.push(bashCall(WRITE_MEMORY, 'Store a synthetic memory in the editable transcript'), say('stored'))
       const first = await send(agent, 'Store one synthetic memory for the next turn.')
       assert.equal(first.calls.length, 2, `${label}: the tool turn issues two downstream requests`)
-      assert.equal(namedDir(), path.dirname(file).replace(/\\/g, '/'),
-        `${label}: the prompt names exactly this session's transcript directory`)
-      const deleteCommand = DELETE_MEMORY.replace('__TRANSCRIPT_DIR__', shellQuote(path.dirname(file).replace(/\\/g, '/')))
+      const prompt = first.calls[0].messages[0].content[0].text
+      assert.ok(prompt.includes('Your editable context is stored in $DSH_FREEHAND_TRANSCRIPT. The framework writes it after every turn.'),
+        `${label}: the system prompt names the fixed transcript variable`)
+      assert.ok(!prompt.includes(file) && !prompt.includes(root), `${label}: the prompt embeds no per-session path`)
+      const deleteCommand = DELETE_MEMORY
       assert.deepEqual(first.calls[0].tools, ['bash'],
         `${label}: FreeHand's first request must expose only bash, got ${JSON.stringify(first.calls[0].tools)}`)
       assert.ok(first.calls[0].fileExisted,
@@ -209,7 +203,7 @@ async function main() {
       assert.ok(!assistantArgs.includes(memory),
         `${label}: the test command itself must not carry the random memory, so delivery can only come from the edited file`)
       assert.ok(fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(memory),
-        `${label}: Bash wrote the memory into transcript.json at the path the prompt named`)
+        `${label}: Bash wrote the memory into transcript.json at the path named by the managed variable`)
       assert.ok(carriesMemory(next),
         `${label}: the next downstream request after the Bash write must carry the random memory; messages=${JSON.stringify(next.map(m => m.role))}`)
 

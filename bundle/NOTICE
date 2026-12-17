@@ -2,10 +2,14 @@
 
 ## FreeHand system prompt
 
-The `prefix` text of the `persona` row in `cordis.patch.yml` is the FreeHand
-system prompt, reproduced verbatim apart from the two substitutions FreeHand
-itself makes at run time (`{{transcript_path}}` and `{{image_part}}` in place of
-its own placeholders).
+The `prefix` template of the `persona` row in `cordis.patch.yml` is the FreeHand
+system prompt, reproduced verbatim apart from its two placeholders
+(`{{transcript_path}}` and `{{image_part}}`). FreeHand itself substitutes the
+real absolute transcript path for its transcript placeholder at run time. This
+preset deliberately renders `{{transcript_path}}` as the fixed shell variable
+`$DSH_FREEHAND_TRANSCRIPT` instead; DSH's managed shell environment resolves
+that variable to the calling session's transcript file for each FreeHand bash
+call.
 
 - Source: FreeHand, `src/freehand/prompt.md`
   <https://github.com/microsoft/FreeHand>

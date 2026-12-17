@@ -162,11 +162,16 @@ async function main() {
     assert.equal(output(cwd).trim(), output(pwd).trim(), 'the working directory is unchanged by -lc')
     const failed = await run('exit 7')
     assert.match(output(failed), /\[exit code: 7\]/, 'the exit code still reaches the model: ' + output(failed))
-    // The prompt names this session's own transcript file and keeps the original wording.
+    // The prompt names the managed shell variable; the real Bash resolves it to this session's
+    // own transcript file, so the system text stays identical across sessions.
     const system = adapter.messages[0].content[0].text
     assert.ok(system.startsWith('You are a coding agent.'), 'the model receives the original prompt')
-    assert.ok(system.includes(path.join('freehand', Buffer.from(session.header.id, 'utf8').toString('hex'), 'transcript.json')),
-      'the prompt names this session\'s transcript file')
+    assert.ok(system.includes('Your editable context is stored in $DSH_FREEHAND_TRANSCRIPT. The framework writes it after every turn.'),
+      'the prompt names the fixed transcript variable')
+    const transcript = path.join(transcriptRoot, Buffer.from(session.header.id, 'utf8').toString('hex'), 'transcript.json')
+    const resolved = await run('printf \'%s\' "$DSH_FREEHAND_TRANSCRIPT"')
+    assert.equal(output(resolved).trim(), transcript,
+      'real Bash resolves the managed variable to this session\'s transcript file: ' + output(resolved))
 
     // The Host's own tool catalog is untouched, and a tool the Host registers later stays hidden.
     await mount(ctx, 'tool-todo', { allowParallelInProgress: true })

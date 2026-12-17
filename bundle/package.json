@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-freehand-preset",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "FreeHand agent preset: the original minimal prompt, one bash tool, and a transcript the model edits.",

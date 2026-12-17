@@ -26,7 +26,7 @@ const { load, dsh, Scripted } = require('./test-helpers.cjs')
 
 const here = __dirname
 const archive = process.argv[2] === undefined
-  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.2.tgz')
+  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.3.tgz')
   : path.resolve(process.argv[2])
 
 const { Context } = load('cordis')
@@ -227,8 +227,12 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     const system = adapter.messages[0].content[0].text
     assert.ok(system.startsWith('You are a coding agent.'), `[${form}] the model receives the original prompt`)
     const file = path.join(transcriptRoot, Buffer.from(session.header.id, 'utf8').toString('hex'), 'transcript.json')
-    assert.ok(system.includes(file), `[${form}] the prompt names this session's transcript file: ` + file)
+    assert.ok(system.includes('Your editable context is stored in $DSH_FREEHAND_TRANSCRIPT. The framework writes it after every turn.'),
+      `[${form}] the prompt names the fixed transcript variable`)
+    assert.ok(!system.includes(file) && !system.includes(root), `[${form}] the prompt embeds no per-session or temp path`)
     assert.ok(!/\{\{\w+\}\}/.test(system), `[${form}] no prompt variable is left unsubstituted: ` + system.slice(0, 400))
+    const resolved = await run('printf "%s" "$DSH_FREEHAND_TRANSCRIPT"')
+    assert.equal(output(resolved).trim(), file, `[${form}] real Bash resolves the managed variable to this session's transcript file: ` + output(resolved))
 
     // The model edits the exported transcript with its own bash tool, and the edit reaches the
     // model. Only plain text may be edited, so the marker is a user message and never part of a
@@ -269,12 +273,16 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     assert.equal(ctx.agentPresets.composedPreset(switched.agent.ctx), 'standard')
     assert.ok(ctx.tools.getAll(switched.agent).map(tool => tool.name).includes('pwsh'),
       `[${form}] the blank standard session initially sees the Host tools`)
+    assert.equal(Object.hasOwn(ctx.shellEnv.collect({ agent: switched.agent }), 'DSH_FREEHAND_TRANSCRIPT'), false,
+      `[${form}] Standard must not receive the FreeHand transcript variable`)
     assert.equal(await ctx.agentPresets.select(switched.agent, 'freehand'), 'freehand')
     assert.equal(ctx.agentPresets.presetForSession(switched.agent.session), 'freehand')
     assert.equal(switched.agent.session.header.agentPreset, 'standard')
     assert.deepEqual(ctx.tools.getAll(switched.agent).map(tool => tool.name), ['bash'],
       `[${form}] the installed bundle masks other tools after switching`)
     const switchedFile = path.join(transcriptRoot, Buffer.from('installed-standard-blank', 'utf8').toString('hex'), 'transcript.json')
+    assert.equal(ctx.shellEnv.collect({ agent: switched.agent }).DSH_FREEHAND_TRANSCRIPT, switchedFile,
+      `[${form}] the installed bundle registers the variable for the switched FreeHand session`)
     adapter.plan.push(bashCall(`echo INSTALLED-SWITCHED && touch .installed-switched && pwd`), say('switched-done'))
     const switchedBefore = adapter.catalogs.length
     switched.agent.followup(createUserMessage({ source: { kind: 'user' }, content: text('run installed bash') }))

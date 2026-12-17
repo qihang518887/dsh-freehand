@@ -108,7 +108,7 @@ function planEdit(base, edit) {
     if (!m || typeof m !== 'object' || Array.isArray(m)) throw Error('expected message objects')
     const unknown = Object.keys(m).find(k => !VIEW_KEYS.includes(k))
     if (unknown) throw Error('protected metadata: ' + unknown)
-    if (m.id !== undefined && !originals.has(m.id)) throw Error('unknown or duplicate message')
+    if (m.id !== undefined && !originals.has(m.id)) throw Error('Unknown or duplicate message ID. Omit id for new messages. Keep the original id when editing or moving a message. Never reuse an id twice.')
     const old = m.id === undefined ? undefined : originals.get(m.id)
     if (old) {
       originals.delete(m.id)
