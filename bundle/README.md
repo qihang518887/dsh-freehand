@@ -1,7 +1,7 @@
 # FreeHand preset for DeepSeek Harness
 
 A DSH bundle that adds one agent preset. The model gets the original FreeHand system prompt, one
-`bash` tool, and a transcript file it edits itself; there is no automatic compaction.
+`bash` tool, and a transcript file it edits itself. No threshold compaction; overflow can trigger a recovery summary.
 
 - **Preset id:** `freehand`, shown as **FreeHand** in the new-session preset list.
 - **Model-facing tools:** `bash` only. The Host's own fallback shell tool stays registered at the
@@ -17,18 +17,15 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
   with its own bash tool. The Host validates each edit, writes one native replacement event, and
   leaves the original session log replayable.
 
+- **Images:** append `{"type":"image","path":"assets/example.png"}` to a user message's content. Use a local file inside the current workspace. Vision models receive native attachments; text-only models see placeholders.
+- **Usage:** the status line separates the current estimate from the last measured input. DSH totals exclude auxiliary summaries and are not a bill.
+- **Timeouts:** 120 seconds by default, up to 24 hours via `timeoutMs`. No background job parameter. On Windows, child processes may survive cancellation or timeout.
+
 ## Install
 
-You need only the delivered archive, `local-dsh-freehand-preset-0.1.1.tgz` — no source checkout,
-no package manager, and no network access. Every file the bundle needs is inside it, and the
-Harness packages it imports are resolved from the running DSH installation.
-
-In DSH, open **Plugins** > **Add plugin** and give it the absolute path of either:
-
-- the `.tgz` itself, or
-- the `package` directory after extracting the archive, e.g.
-  `tar -xzf local-dsh-freehand-preset-0.1.1.tgz -C <somewhere>` and pick
-  `<somewhere>/package`.
+Extract `local-dsh-freehand-preset-0.1.2.tgz`, then open **Plugins** > **Add plugin** and select
+the extracted `package` directory. Keep the directory if linked. DSH may need network access
+to check dependencies. Restart when prompted before verifying the new version.
 
 The archive's single top-level entry is `package/`; that directory is the bundle root, and it is
 the one to select. Do not point at its parent, which holds no `package.json`.

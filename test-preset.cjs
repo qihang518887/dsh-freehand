@@ -12,12 +12,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
-const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
-const dsh = name => load('dsh-' + name)
+const { load, dsh, readDeclaration, installedRows, Scripted } = require('./test-helpers.cjs')
 const { Context } = load('cordis')
-// `yaml` is a Dependency of the installed Harness, not an @deepseek-ai package.
-const YAML = require(require.resolve('yaml', { paths: [process.env.DSH_INSTALL_DIR] }))
-const { LlmAdapter, createUserMessage } = dsh('llm')
+const { createUserMessage } = dsh('llm')
 
 const text = value => [{ type: 'text', text: value }]
 const here = __dirname
@@ -26,66 +23,15 @@ const bundleDir = path.join(here, 'bundle')
 const PACKAGE = JSON.parse(fs.readFileSync(path.join(bundleDir, 'package.json'), 'utf8')).name
 const upstream = path.join(here, '..', 'FreeHand', 'src', 'freehand', 'prompt.md')
 
-/** Records the tool catalog and the tool results the model would receive. */
-class Scripted extends LlmAdapter {
-  constructor() {
-    super()
-    this.name = 'scripted'
-    this.plan = []
-    this.catalogs = []
-    this.messages = []
-  }
-  providerInfo(provider) { return { id: provider, name: 'scripted' } }
-  providerRetryPolicy() { return { mode: 'normal', maxRetries: 0, retryableCodes: [], initialDelayMs: 1, maxDelayMs: 2, jitterRatio: 0 } }
-  async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 128000 } } }
-  async *stream(options) {
-    this.catalogs.push((options.tools ?? []).map(tool => tool.name))
-    this.messages = options.messages
-    const step = this.plan.shift()
-    if (!step) throw Error('scripted plan ran out after ' + this.catalogs.length + ' calls')
-    for (const block of step.blocks) {
-      yield { type: 'block-start', index: 0, blockType: block.type }
-      yield { type: 'block-end', index: 0, block }
-    }
-    yield { type: 'finish', reason: { kind: step.blocks.some(block => block.type === 'tool-call') ? 'tool-calls' : 'stop' } }
-  }
-}
-
 const bashCall = command => ({
   blocks: [{ type: 'tool-call', id: 'call-' + Math.random().toString(36).slice(2, 10), name: 'bash', arguments: JSON.stringify({ command, description: 'Probe the preset shell' }) }],
 })
 const say = value => ({ blocks: [{ type: 'text', text: value }] })
 
-const readDeclaration = () => {
-  const patch = YAML.parse(fs.readFileSync(path.join(bundleDir, 'cordis.patch.yml'), 'utf8'))
-  const rows = patch.flatMap(layer => layer.insert ?? [])
-  const preset = rows.find(row => row.id === 'preset-freehand')
-  assert.ok(preset, 'the patch inserts the preset row')
-  assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
-  return preset.config
-}
-
 /** Mount one @deepseek-ai/dsh-* plugin, accepting the module's default or named export. */
 async function mount(ctx, name, config = {}) {
   const mod = dsh(name)
   await ctx.plugin(mod.default ?? mod, config)
-}
-
-/**
- * Resolve the patch's own-package row names the way an installed bundle does. A row such as
- * `@local/dsh-freehand-preset/tools-only.cjs` is a subpath of this package, so the installed copy
- * resolves it from the profile; here the same file is addressed directly because the test mounts
- * the tree outside any profile resolution. Without this the test would fail on a specifier that
- * works in the real installation.
- */
-function installedRows(rows) {
-  return rows.map(row => ({
-    ...row,
-    ...typeof row.name === 'string' && row.name.startsWith(PACKAGE + '/')
-      ? { name: path.join(bundleDir, row.name.slice(PACKAGE.length + 1)) }
-      : {},
-    ...Array.isArray(row.config) ? { config: installedRows(row.config) } : {},
-  }))
 }
 
 async function main() {

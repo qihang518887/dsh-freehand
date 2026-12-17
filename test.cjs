@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { snapshot, commit, plugin, view } = require('./bundle/context.cjs')
+const { snapshot, applyEdit, plugin, view } = require('./bundle/context.cjs')
 const { create: createTranscript } = require('./bundle/transcript.cjs')
 const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
 const dsh = name => load('dsh-' + name)
@@ -201,10 +201,10 @@ async function run(root, resume) {
     const before = s.seq
     // An edit is the exported projection, never the host-side message objects.
     const publicItems = v.items.map(view)
-    assert.throws(() => commit(v, { revision: v.revision, items: publicItems.filter(m => m.role !== 'tool') }), /missing tool/)
-    assert.throws(() => commit(v, { revision: v.revision, items: v.items }), /protected metadata/)
-    assert.throws(() => commit(v, { revision: v.revision, items: [{ role: 'system', content: text('bad') }] }), /text edit/)
-    commit(v, structuredClone({ revision: v.revision, items: publicItems }))
+    await assert.rejects(() => applyEdit(v, { revision: v.revision, items: publicItems.filter(m => m.role !== 'tool') }), /missing tool/)
+    await assert.rejects(() => applyEdit(v, { revision: v.revision, items: v.items }), /protected metadata/)
+    await assert.rejects(() => applyEdit(v, { revision: v.revision, items: [{ role: 'system', content: text('bad') }] }), /text edit/)
+    await applyEdit(v, structuredClone({ revision: v.revision, items: publicItems }))
     assert.equal(s.seq, before)
     console.log('PASS', resume ? 'cold restore' : 'live edit', 'routing, retry, usage, isolation and history checks')
 
@@ -214,7 +214,7 @@ async function run(root, resume) {
       answer5.content = text('answer5-edited')
       for (const role of ['user', 'assistant', 'user', 'assistant']) items.push({ role, content: text('new-' + role) })
       assert.ok(items.length > v.items.length)
-      commit(v, { revision: v.revision, items })
+      await applyEdit(v, { revision: v.revision, items })
       assert.ok(byText(v.items, 'answer5').source.replayState)
       assert.equal(byText(snapshot(s).items, 'answer5-edited').source.replayState, undefined)
 

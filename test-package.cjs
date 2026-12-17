@@ -22,43 +22,17 @@ const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
+const { load, dsh, Scripted } = require('./test-helpers.cjs')
 
 const here = __dirname
 const archive = process.argv[2] === undefined
-  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.1.tgz')
+  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.2.tgz')
   : path.resolve(process.argv[2])
 
-const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
-const dsh = name => load('dsh-' + name)
 const { Context } = load('cordis')
-const { LlmAdapter, createUserMessage } = dsh('llm')
+const { createUserMessage } = dsh('llm')
 
 const text = value => [{ type: 'text', text: value }]
-
-/** Records the tool catalog and the messages the model would receive. */
-class Scripted extends LlmAdapter {
-  constructor() {
-    super()
-    this.name = 'scripted'
-    this.plan = []
-    this.catalogs = []
-    this.messages = []
-  }
-  providerInfo(provider) { return { id: provider, name: 'scripted' } }
-  providerRetryPolicy() { return { mode: 'normal', maxRetries: 0, retryableCodes: [], initialDelayMs: 1, maxDelayMs: 2, jitterRatio: 0 } }
-  async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 128000 } } }
-  async *stream(options) {
-    this.catalogs.push((options.tools ?? []).map(tool => tool.name))
-    this.messages = options.messages
-    const step = this.plan.shift()
-    if (!step) throw Error('scripted plan ran out after ' + this.catalogs.length + ' calls')
-    for (const block of step.blocks) {
-      yield { type: 'block-start', index: 0, blockType: block.type }
-      yield { type: 'block-end', index: 0, block }
-    }
-    yield { type: 'finish', reason: { kind: step.blocks.some(block => block.type === 'tool-call') ? 'tool-calls' : 'stop' } }
-  }
-}
 
 const bashCall = command => ({
   blocks: [{ type: 'tool-call', id: 'call-' + Math.random().toString(36).slice(2, 10), name: 'bash', arguments: JSON.stringify({ command, description: 'Probe the installed preset' }) }],

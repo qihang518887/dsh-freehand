@@ -15,17 +15,13 @@ const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 
 const here = __dirname
-const bundleDir = path.join(here, 'bundle')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-freehand-m4-'))
 // Redirect the bundle's fallback home before it is loaded; the transcript root is also explicit.
 process.env.DSH_HOME = path.join(root, 'home')
 
-const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
-const dsh = name => load('dsh-' + name)
+const { load, dsh, readDeclaration, installedRows } = require('./test-helpers.cjs')
 const { Context } = load('cordis')
-const YAML = require(require.resolve('yaml', { paths: [process.env.DSH_INSTALL_DIR] }))
 const { LlmAdapter, createUserMessage } = dsh('llm')
-const PACKAGE = JSON.parse(fs.readFileSync(path.join(bundleDir, 'package.json'), 'utf8')).name
 
 const text = value => [{ type: 'text', text: value }]
 const bashCall = (command, description) => ({
@@ -90,25 +86,6 @@ class Scripted extends LlmAdapter {
     }
     yield { type: 'finish', reason: { kind: step.blocks.some(block => block.type === 'tool-call') ? 'tool-calls' : 'stop' } }
   }
-}
-
-const readDeclaration = () => {
-  const patch = YAML.parse(fs.readFileSync(path.join(bundleDir, 'cordis.patch.yml'), 'utf8'))
-  const rows = patch.flatMap(layer => layer.insert ?? [])
-  const preset = rows.find(row => row.id === 'preset-freehand')
-  assert.ok(preset, 'the bundle patch declares the FreeHand preset row')
-  return preset.config
-}
-
-/** Resolve the bundle's own subpath rows the way an installed package does (same as test-preset). */
-function installedRows(rows) {
-  return rows.map(row => ({
-    ...row,
-    ...typeof row.name === 'string' && row.name.startsWith(PACKAGE + '/')
-      ? { name: path.join(bundleDir, row.name.slice(PACKAGE.length + 1)) }
-      : {},
-    ...Array.isArray(row.config) ? { config: installedRows(row.config) } : {},
-  }))
 }
 
 async function main() {

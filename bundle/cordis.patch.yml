@@ -69,8 +69,12 @@
                 # `bash -lc`, as the original runs it. DSH hardcodes `-c` in both executors and
                 # takes no flag for it, so this subclass changes only that flag; see bash-login.cjs.
                 name: '@local/dsh-freehand-preset/bash-login.cjs'
+                config:
+                  maxTimeoutMs: 86400000
               - id: tool-bash
                 name: '@deepseek-ai/dsh-tool-bash'
+                config:
+                  enableRunInBackground: false
           # The host's own fallback shell tool stays registered at the root; this row masks it for
           # this preset's scope only, so the model sees `bash` and nothing else.
           - id: freehand-tools-only

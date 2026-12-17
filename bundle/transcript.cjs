@@ -93,14 +93,6 @@ function create(root) {
       writeAtomic(stateFile(id, 'meta.json'), JSON.stringify({ ...meta, rejected: count }))
       return count
     },
-    meta(id) {
-      return readJson(stateFile(id, 'meta.json')) ?? {}
-    },
-    patchMeta(id, patch) {
-      const meta = { ...(readJson(stateFile(id, 'meta.json')) ?? {}), ...patch }
-      writeAtomic(stateFile(id, 'meta.json'), JSON.stringify(meta))
-      return meta
-    },
   }
 }
 
