@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { plugin, expand, classify, estimate } = require('./bundle/context.cjs')
+const { plugin, expand, classify, estimate, createSync } = require('./bundle/context.cjs')
 const { create: createTranscript, serialize } = require('./bundle/transcript.cjs')
 
 const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
@@ -90,7 +90,7 @@ async function open(root, resume) {
   const handle = resume
     ? await ctx.agents.resume({ resumeSessionId: SESSION, agentOptions: { provider: 'scripted', model: 'model-a' } })
     : await ctx.agents.create({ sessionId: SESSION, agentOptions: { provider: 'scripted', model: 'model-a' } })
-  await ctx.plugin(plugin({ isAgentLoopRequest, sessions: new Set([SESSION]), resolve: () => handle.agent.session, store }))
+  await ctx.plugin(plugin({ isAgentLoopRequest, sessionOf: id => id === SESSION ? handle.agent.session : undefined, store }))
   return { ctx, adapter, store, agent: handle.agent, session: handle.agent.session, dir: store.dir(SESSION), file: store.file(SESSION) }
 }
 
@@ -265,6 +265,20 @@ async function main() {
     assert.ok(other.dir('../escape').startsWith(other.root + path.sep), 'a session id cannot escape the root')
     fs.writeFileSync(path.join(other.dir('a'), 'owner.json'), JSON.stringify({ sessionId: 'someone-else' }))
     assert.throws(() => createTranscript(path.join(root, 'freehand')).dir('a'), /another session/)
+    const owner = path.join(other.dir('a'), 'owner.json')
+    fs.writeFileSync(owner, '{')
+    assert.throws(() => createTranscript(other.root).dir('a'), SyntaxError)
+    assert.equal(fs.readFileSync(owner, 'utf8'), '{')
+    const stateDir = path.join(other.dir('b'), '.state')
+    assert.equal(other.keepRejected('b', 'first'), 1)
+    const meta = path.join(stateDir, 'meta.json')
+    fs.writeFileSync(meta, '{')
+    assert.throws(() => other.keepRejected('b', 'broken'), SyntaxError)
+    fs.writeFileSync(meta, '{"rejected":-1}')
+    assert.throws(() => other.keepRejected('b', 'invalid'), /invalid rejected/)
+    fs.writeFileSync(meta, '{"rejected":0}')
+    assert.equal(other.keepRejected('b', 'second'), 2)
+    assert.equal(fs.readFileSync(path.join(stateDir, 'rejected-1.json'), 'utf8'), 'first')
 
     // 10. Restart rebuilds the same history from the committed log, and keeps editing.
     const before = show(final)
@@ -306,6 +320,19 @@ async function main() {
       'the candidate was adopted before the request failed')
     await h.ctx.fiber.dispose()
     h = await open(root, true)
+    let restores = 0
+    const recovery = {
+      id: SESSION, surface: h.session.surface,
+      readEvents: async () => { throw Error('log unavailable') },
+      append: () => ({ seq: ++restores }),
+    }
+    const probe = createSync({}, recovery)
+    await assert.rejects(probe.reconcile(), /log unavailable/)
+    assert.ok(!probe.reconciled)
+    recovery.readEvents = cursor => h.session.readEvents(cursor)
+    await probe.reconcile()
+    await probe.reconcile()
+    assert.equal(restores, 1, 'retry from durable log exactly once')
     h.adapter.plan.push(say('answer11'))
     expectCompleted(await turn(h, 'L'))
     const recovered = h.adapter.calls[0].messages
@@ -313,6 +340,14 @@ async function main() {
     assert.ok(!has(recovered, 'unaccepted'), 'the unaccepted candidate is not resent after a restart')
     assert.ok(has(recovered, 'K'), 'the turn that produced it survives the rollback')
     assert.ok(has(recovered, 'renamed before the restart'), 'the last accepted history is still there')
+    const fresh = JSON.parse(fs.readFileSync(h.file, 'utf8'))
+    fresh.items[0].content = text('fresh after recovery')
+    fs.writeFileSync(h.file, serialize(fresh))
+    h.adapter.plan.push(say('edited after recovery'))
+    expectCompleted(await turn(h, 'L2'))
+    assert.ok(has(h.adapter.calls.at(-1).messages, 'fresh after recovery'))
+    assert.ok(!has(h.adapter.calls.at(-1).messages, 'unaccepted'))
+    assert.ok(fs.readFileSync(h.file, 'utf8').includes('fresh after recovery'))
 
     // 13. A transcript that belongs to no version of this conversation is kept as a conflict copy.
     fs.writeFileSync(h.file, serialize({ revision: 'not-a-version',

@@ -1,11 +1,16 @@
 {
   "name": "@local/dsh-freehand-preset",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "FreeHand agent preset: the original minimal prompt, one bash tool, and a transcript the model edits.",
   "license": "MIT",
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
@@ -14,6 +19,9 @@
     "dsh": "^0.4.0-alpha.1"
   },
   "exports": {
+    ".": "./settings.cjs",
+    "./client": "./client.js",
+    "./bash-executor.cjs": "./bash-executor.cjs",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -21,6 +29,12 @@
     "./tools-only.cjs": "./tools-only.cjs"
   },
   "files": [
+    "settings.cjs",
+    "settings-remote.cjs",
+    "client.js",
+    "bash-path.cjs",
+    "bash-executor.cjs",
+    "scan-ntfs.ps1",
     "cordis.patch.yml",
     "dsh-require.cjs",
     "context.cjs",
@@ -36,6 +50,9 @@
     "NOTICE"
   ],
   "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.2.2-alpha.3",
+    "@deepseek-ai/dsh-storage-domain": "^0.4.0-alpha.1",
+    "zod": "^4.6.6",
     "@deepseek-ai/dsh-agent-instructions": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-home-paths": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-skill-filesystem": "^0.4.0-alpha.1",

@@ -1,6 +1,6 @@
 # dsh-freehand
 
-在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.4，适用于 DSH `^0.4.0-alpha.1`。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
+在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.5，适用于 DSH `^0.4.0-alpha.1`。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
 
 ## 安装
 
@@ -13,6 +13,14 @@
 **Windows 仅支持完全访问模式。** Bash 命令以当前用户权限执行，可能修改工作区外的文件。仅在可信环境使用，预设不会自行更改权限。
 
 0.1.4 直接使用 DSH 沙箱执行器的 `bash -c`，不再强制加载登录配置。仅在命令依赖登录环境时才需要显式运行 `bash -lc`。拒收恢复使用新版 `agent/request-finish`，同一步最多恢复一次；同轮后续 Bash 产生的新改稿可以独立恢复。使用 DSH 0.3 的用户请保留 0.1.3。
+
+### Windows Bash 设置
+
+在「插件 → FreeHand」查看路径和来源。只接受本机 Git for Windows 或 MSYS2 的 `bash.exe`，排除 WSL 启动器、WindowsApps 别名和缺少 MSYS2 运行库的程序。手动指定后点「保存路径」，下一次命令生效；指定失效时请修改或点「恢复自动」，不会悄悄换程序。
+
+自动模式先查宿主 PATH。找不到时，首次执行 Bash 才通过 PowerShell 只读枚举本机固定 NTFS 卷的 MFT，不建索引、不安装服务、不运行候选程序、不提权。优先使用标准安装的 PowerShell 7，否则使用系统 Windows PowerShell；卷访问或脚本策略可能拒绝。只自动选用 Program Files 下标准 Git 安装，其他兼容副本需用户确认。相同安装优先列出 `bin` 启动器；目录结构检查不是签名验证，只选择可信来源。
+
+当前 profile 的 DSH 存储域 `freehand_bash` 保存指定路径、扫描状态和兼容候选，不写入对话。即使未找到、失效、拒绝或中断也不自动重扫，只有「重新扫描」会再枚举，不覆盖手动指定。其他预设与系统 PATH 不变；非 Windows 使用原生执行器。
 
 ### 可选：首条指令与技能目录
 
@@ -47,6 +55,8 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test.cjs --sqlite
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-bash.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-bash.cjs --sqlite
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-preset.cjs
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-bash-path.cjs
+rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-settings-ui.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-m4.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-shell-env.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-cua.cjs
@@ -72,13 +82,13 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\pack.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 ```
 
-- 产物：`dist/local-dsh-freehand-preset-0.1.4.tgz`（17 个文件）。
+- 产物：`dist/local-dsh-freehand-preset-0.1.5.tgz`（23 个文件）。
 - 归档用固定 mtime/mode/顺序写入，同一份 `bundle/` 两次构建字节一致；SHA256 只反映内容。
-- 当前产物 SHA256：`b77c9bb9564ff9d9d0db7788725a2ca8695225153af1a6d962fb6ac4f2354b40`（27,869 字节）。改动 `bundle/` 后必须重打包并更新这一行。
+- 当前产物 SHA256：`97af4cd1ff1b71889d733080691c0e2f778f7e5b46a47694cba894fa9f29344c`（35,811 字节）。改动 `bundle/` 后必须重打包并更新这一行。
 - `test-package.cjs` **只读最终 `.tgz`**：解包到临时目录，装进合成 profile，再走真实 `loadProfileDirectory` → `PluginPackages`（宿主自身模块解析）→ Loader 导入 → `@deepseek-ai/dsh-agent-preset` 注册 → 建会话跑 `bash -c` 并编辑 transcript。`copy` 验证默认关闭，`link` 验证显式开启首条指令。
 - 收到 `.tgz` 后请先解压，在 **Plugins** > **Add plugin** 里选择解压出的 `package/` 目录。
 
-链接安装时宿主按 `peerDependencies` 声明的名字路由，`test-package.cjs` 检查所需的宿主依赖。`dsh-require.cjs` 依次尝试裸请求、`DSH_INSTALL_DIR`、自身目录。
+链接安装时宿主按 `peerDependencies` 声明的名字路由，`test-package.cjs` 检查所需的宿主依赖。`dsh-require.cjs` 只在默认解析找不到入口时改从 `DSH_INSTALL_DIR` 解析，模块加载失败直接报告。
 
 预设声明里的本地行名必须是本包子路径（`@local/dsh-freehand-preset/plugin.cjs` 等），不能用 `./plugin.cjs`：补丁解析器只把**顶层**插入行的相对名转成文件 URL，`config.plugins` 里的相对名会被当作相对 profile 目录解析。
 
@@ -105,7 +115,9 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 
 | 文件 | 作用 |
 | --- | --- |
-| `cordis.patch.yml` | 插入 `preset-freehand` 行：persona、隔离 bash realm、工具掩码、上下文插件。 |
+| `cordis.patch.yml` | 注册宿主设置行和独立的 FreeHand 预设。 |
+| `client.js`、`settings-remote.cjs`、`settings.cjs` | 插件设置页、仅所有者可用的接口和持久化存储。 |
+| `bash-path.cjs`、`bash-executor.cjs`、`scan-ntfs.ps1` | Windows 路径选择、沙箱执行器接入和一次性 MFT 查找。 |
 | `plugin.cjs` | 预设的宿主入口：transcript 存储、按当前有效预设绑定会话、展开钩子、两个提示词变量，以及跨预设修订共享的 shellEnv 变量贡献者。 |
 | `context.cjs` | 快照/提交/展开与 `llm/stream` 拦截。 |
 | `transcript.cjs` | 每会话目录、原子写、拒收文件留存。 |

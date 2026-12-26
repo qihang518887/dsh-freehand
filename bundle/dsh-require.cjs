@@ -9,17 +9,13 @@
 // it does not route: there a bare request only resolves when this package declares the DSH
 // package in `peerDependencies`, because that is the manifest field the linked-root route reads
 // (`readPeerNames` in `dsh-app-boot`). The peers are declared in `package.json` for that reason.
-// `DSH_INSTALL_DIR` — published to model shell calls — is the third fallback, and `__dirname`
-// covers an unpacked copy. Nothing here reads a development checkout.
+// Offline tests mount unpacked rows without the Host router. Only resolve misses fall back;
+// a missing transitive dependency during initialization must surface unchanged.
 module.exports = function dshRequire(name) {
-  let missing
-  for (const base of [undefined, process.env.DSH_INSTALL_DIR, __dirname]) {
-    try {
-      return base === undefined ? require(name) : require(require.resolve(name, { paths: [base] }))
-    } catch (error) {
-      if (error.code !== 'MODULE_NOT_FOUND') throw error
-      missing = error
-    }
+  let entry
+  try { entry = require.resolve(name) } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND' || !process.env.DSH_INSTALL_DIR) throw error
+    entry = require.resolve(name, { paths: [process.env.DSH_INSTALL_DIR] })
   }
-  throw missing
+  return require(entry)
 }

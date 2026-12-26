@@ -49,8 +49,7 @@ async function main() {
   const inner = shellGroup[0].config
   assert.deepEqual(inner.map(row => row.id), ['bash-sandbox', 'tool-bash'],
     'the group mounts the sandboxed Bash executor and the bash tool')
-  assert.deepEqual(inner.map(row => row.name), ['@deepseek-ai/dsh-bash-sandbox', '@deepseek-ai/dsh-tool-bash'],
-    'use the native sandbox executor without wrapping Bash or bypassing confinement')
+  assert.deepEqual(inner.map(row => row.name), [PACKAGE + '/bash-executor.cjs', '@deepseek-ai/dsh-tool-bash'])
 
   // 2. Exactly one model-facing tool, and no compaction backend.
   const toolRows = rows.filter(row => /^tool-/.test(row.id))
@@ -91,6 +90,7 @@ async function main() {
     fixture(dir, '.agents/skills/hidden/SKILL.md', '---\nname: hidden\ndescription: hidden skill\ndisable-model-invocation: true\n---\nHIDDEN')
   }
   fs.mkdirSync(path.join(project, '.dsh', 'skills'), { recursive: true })
+  fs.symlinkSync(path.join(project, 'AGENTS.md'), path.join(project, '.agents', 'skills', 'notes.txt'), 'file')
   fs.symlinkSync(path.join(root, 'repo', '.agents', 'skills', 'local'), path.join(project, '.dsh', 'skills', 'escape'), 'junction')
   const ctx = new Context()
   // The launcher's resolution base: preset rows resolve `@deepseek-ai/*` from the installation.
@@ -102,6 +102,7 @@ async function main() {
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(ctx, name)
     await mount(ctx, 'sandbox-local')
+    await require('./test-helpers.cjs').mountSettings(ctx, root)
     await mount(ctx, 'skill')
     // The Desktop permission boundary, spelled out so the test states what it measures.
     await mount(ctx, 'sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
@@ -255,8 +256,7 @@ async function main() {
     ctx.systemPrompt.variable('transcript_path', () => '<stand-in>')
     const bundleFiber = ctx.plugin(bundlePlugin({
       isAgentLoopRequest: dsh('llm').isAgentLoopRequest,
-      sessions: new Set([bundleSession]),
-      resolve: () => bundleAgent.agent.session,
+      sessionOf: id => id === bundleSession ? bundleAgent.agent.session : undefined,
       store: bundleStore,
     }))
     await bundleFiber

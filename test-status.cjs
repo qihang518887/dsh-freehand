@@ -148,7 +148,7 @@ async function open(root, resume) {
     ? await ctx.agents.resume({ resumeSessionId: SESSION, agentOptions: { provider: 'scripted', model: 'model-a' } })
     : await ctx.agents.create({ sessionId: SESSION, agentOptions: { provider: 'scripted', model: 'model-a' } })
   adapter.session = handle.agent.session
-  await ctx.plugin(plugin({ isAgentLoopRequest, sessions: new Set([SESSION]), resolve: () => handle.agent.session, store }))
+  await ctx.plugin(plugin({ isAgentLoopRequest, sessionOf: id => id === SESSION ? handle.agent.session : undefined, store }))
   return { ctx, adapter, store, agent: handle.agent, session: handle.agent.session,
     file: store.file(SESSION), dir: store.dir(SESSION) }
 }

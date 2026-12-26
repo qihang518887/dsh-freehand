@@ -26,7 +26,7 @@ const { load, dsh, Scripted } = require('./test-helpers.cjs')
 
 const here = __dirname
 const archive = process.argv[2] === undefined
-  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.4.tgz')
+  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.5.tgz')
   : path.resolve(process.argv[2])
 
 const { Context } = load('cordis')
@@ -97,7 +97,8 @@ function assertSelfContained(packageDir, manifest) {
   // A local-directory install is a linked root, and the Host resolves its DSH packages only for
   // peers the package declares. Measured: without these, the linked form fails to resolve them.
   for (const name of ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-bash-sandbox', '@deepseek-ai/dsh-agent-instructions',
-    '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-skill-filesystem']) {
+    '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-skill-filesystem', '@deepseek-ai/dsh-storage-domain',
+    '@deepseek-ai/cordis', 'zod']) {
     assert.ok(manifest.peerDependencies?.[name],
       `the manifest must declare ${name} as a peer, or a linked-directory install cannot resolve it`)
   }
@@ -140,8 +141,8 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     name: 'probe', dir: profileDir, patchPath: path.join(profileDir, 'cordis.patch.yml'),
     installAnchor, cwd: root, home, startedBundles: [manifest.name], overlayPaths: [], telemetryDisabledEnv: undefined,
   }, profile))
-  assert.equal(rows.length, 1, `[${form}] the bundle inserts one row: ` + JSON.stringify(rows.map(row => row.id)))
-  const declaration = rows[0].config
+  assert.deepEqual(rows.map(r => r.id), ['freehand-settings', 'preset-freehand'])
+  const declaration = rows[1].config
   assert.equal(declaration.id, 'freehand')
   // The preset's own rows must name the installed package, not a directory beside the patch.
   for (const row of declaration.plugins) {
@@ -166,6 +167,7 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(ctx, name)
     await mount(ctx, 'sandbox-local')
+    await require('./test-helpers.cjs').mountSettings(ctx, root, false)
     await mount(ctx, 'skill')
     await mount(ctx, 'sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
     // The Host's own win32 rows, which the preset has to mask and override.
@@ -190,7 +192,7 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     // nested rows import inside the preset's own scope tree, so they are observed below through
     // the objects they publish: the native executor, tool mask and transcript store.
     const mounted = [...ctx.loader.entries()].map(entry => entry.options.name)
-    assert.deepEqual(mounted, ['@deepseek-ai/dsh-agent-preset'],
+    assert.deepEqual(mounted, [manifest.name, '@deepseek-ai/dsh-agent-preset'],
       `[${form}] the Host imports the declaration row: ` + mounted.join(', '))
 
     const adapter = new Scripted()
@@ -205,8 +207,8 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     const shell = ctx.agentPresets.serviceFor(handle.agent, 'shell')
     assert.deepEqual(shell?.program, { dialect: 'bash', executable: 'bash' },
       `[${form}] the installed preset runs its own bash executor, not the Host PowerShell one`)
-    assert.equal(shell?.constructor?.name, 'SandboxBashExecutor',
-      `[${form}] the preset uses the native sandbox executor`)
+    assert.ok(shell instanceof dsh('bash-sandbox').SandboxBashExecutor, `[${form}] keeps native sandbox policy`)
+    assert.equal(ctx.get('freehandBash').status().source, 'path')
 
     const run = async (command) => {
       adapter.plan.push(bashCall(command), say('done'))
@@ -216,6 +218,23 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
       return events.filter(event => event.type === 'tool/result').at(-1)?.data?.message
     }
     const session = handle.agent.session
+
+    if (process.platform === 'win32') {
+      const settings = ctx.get('freehandBash')
+      const automatic = settings.status().path
+      await settings.save(automatic)
+      const oldPath = process.env.PATH
+      try {
+        // Force a real absolute-path launch, not a lucky spawn via PATH.
+        process.env.PATH = path.join(process.env.SystemRoot, 'System32')
+        assert.equal(output(await run('echo EXPLICIT')).trim(), 'EXPLICIT')
+        assert.equal(settings.status().scanStatus, 'never')
+        await assert.rejects(shell.execute({ sandboxPolicy: { mode: 'read-only' }, command: 'echo NO' }), /完全访问/)
+      } finally {
+        process.env.PATH = oldPath
+        await settings.save('')
+      }
+    }
 
     // The installed preset produces the original contract.
     const hello = await run('echo INSTALLED-OK')

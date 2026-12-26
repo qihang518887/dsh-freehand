@@ -74,8 +74,8 @@ async function run(root, resume) {
     ctx.llm.registerAdapter(['offline-a', 'offline-a2'], adapterA)
     ctx.llm.registerAdapter(['offline-b'], adapterB)
     const store = createTranscript(root)
-    await ctx.plugin(plugin({ isAgentLoopRequest, sessions: new Set(['freehand-test']),
-      resolve: () => current?.session, store, status: false }))
+    await ctx.plugin(plugin({ isAgentLoopRequest, store, status: false,
+      sessionOf: id => id === 'freehand-test' ? current?.session : undefined }))
 
     ctx.tools.register(dsh('tools').defineTool({
       name: 'fixture',
@@ -262,4 +262,3 @@ async function main() {
 
 process.exitCode = 1
 main().then(() => { process.exitCode = 0 }, e => console.error(e))
-

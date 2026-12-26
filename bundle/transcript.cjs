@@ -31,8 +31,11 @@ function writeAtomic(file, text) {
   fs.renameSync(tmp, file)
 }
 
-function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return undefined }
+function readJson(file, missing) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch (error) {
+    if (error.code === 'ENOENT') return missing
+    throw error
+  }
 }
 
 function create(root) {
@@ -46,7 +49,7 @@ function create(root) {
     const target = path.join(root, dirName(key))
     fs.mkdirSync(path.join(target, STATE), { recursive: true })
     const owner = readJson(path.join(target, OWNER))
-    if (owner?.sessionId !== undefined && owner.sessionId !== key) {
+    if (owner !== undefined && owner?.sessionId !== key) {
       throw Error(`transcript directory ${target} belongs to another session`)
     }
     if (!owner) writeAtomic(path.join(target, OWNER), JSON.stringify({ sessionId: key }))
@@ -87,9 +90,19 @@ function create(root) {
     // rebuilds it from the session log.
     /** Keep a rejected edit for diagnosis instead of letting the next export erase it. */
     keepRejected(id, text) {
-      const meta = readJson(stateFile(id, 'meta.json')) ?? {}
-      const count = (meta.rejected ?? 0) + 1
-      writeAtomic(stateFile(id, `rejected-${count}.json`), text)
+      const meta = readJson(stateFile(id, 'meta.json'), { rejected: 0 })
+      if (!Number.isSafeInteger(meta?.rejected) || meta.rejected < 0) throw Error('invalid rejected edit count')
+      let count = meta.rejected
+      // A previous run may have saved the draft but not advanced the counter.
+      for (;;) {
+        if (!Number.isSafeInteger(++count)) throw Error('rejected edit count exhausted')
+        try {
+          fs.writeFileSync(stateFile(id, `rejected-${count}.json`), text, { flag: 'wx' })
+          break
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error
+        }
+      }
       writeAtomic(stateFile(id, 'meta.json'), JSON.stringify({ ...meta, rejected: count }))
       return count
     },

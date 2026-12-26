@@ -62,7 +62,7 @@ function snapshot(session, revision = randomUUID()) {
   const head = session.surface.systemNodes[0]
   if (!head || head.seq !== nodes[0] || session.surface.systemNodes.length !== 1) throw Error('expected stable system head')
   const items = expand(session.deriveMessages().slice(head.isEmpty ? 0 : 1))
-  if (!items.length || items.some(m => !ROLES.has(m.role))) throw Error('unsupported context')
+  if (!items.length) throw Error('unsupported context')
   checkPairs(items)
   return { revision, nodes, generation: session.surface.contentGeneration,
     items: JSON.parse(JSON.stringify(items)), session }
@@ -134,7 +134,7 @@ function planEdit(base, edit) {
         }
         if (b && typeof b === 'object' && !Array.isArray(b) && b.type === 'image') {
           if (Object.hasOwn(b, 'attachment')) {
-            if (!old || old.role !== 'user') throw Error('image reference is not an original image of this message')
+            if (old.role !== 'user') throw Error('image reference is not an original image of this message')
             const at = ownImages.findIndex((originalImage, i) => !kept.has(i) && equal(originalImage, b))
             if (at < 0) throw Error('image reference is not an original image of this message')
             kept.add(at)
@@ -375,7 +375,7 @@ function spanToSummarize(indexed) {
   for (let i = 1; i < items.length; i += 1) {
     const previous = items[i - 1]
     if (previous.role === 'assistant' && previous.content.some(b => b.type === 'tool-call')) continue
-    if (items[i].role !== 'user' || items[i].role === 'tool') continue
+    if (items[i].role !== 'user') continue
     // A cut inside one replacement event cannot name a whole node range.
     if (indexed[i].at === indexed[i - 1].at) continue
     if (i >= 2) safe.push(i)
@@ -445,20 +445,12 @@ function createSync(store, session, host = {}) {
   }
   const clone = value => JSON.parse(JSON.stringify(value))
   // Restore accepted-call count from the durable log; failed retries and summaries are not turns.
-  const refreshLog = async () => {
-    if (typeof session.readEvents !== 'function') return []
-    let events
-    try {
-      events = await session.readEvents(state.eventCursor)
-    } catch {
-      return []
-    }
+  const countEvents = events => {
     for (const event of events) {
       if (event?.type === 'assistant/message' && event.data?.interrupted !== true) state.eventCount += 1
     }
     if (events.length) state.eventCursor = events.at(-1).seq + 1
     state.turns = Math.max(state.turns, state.eventCount)
-    return events
   }
   const resolveWorkspace = () => typeof host.workspace === 'function' ? host.workspace(session) : host.workspace
   const editHost = sha => {
@@ -477,9 +469,34 @@ function createSync(store, session, host = {}) {
   // history the model actually saw, even when a retry re-exported since.
   const revisions = []
 
+  // Both a rejected edit and a no-op may have lost a race during image checks.
+  async function tryDraft(base, edit, raw, attempt) {
+    let failure
+    try {
+      if (!base) throw Error('stale edit')
+      const committed = await applyEdit(base, edit, editHost(raw.sha))
+      if (committed) return { committed }
+    } catch (error) { failure = error }
+    const latest = store.read(id)
+    if (latest && latest.sha !== raw.sha) {
+      if (attempt < 2) return { retry: latest }
+      state.notice = 'transcript.json changed while your edit was being checked; the newer draft was kept and the previous history is used for this request'
+      return { result: { changed: false, failed: state.notice, superseded: true } }
+    }
+    if (!failure) return { result: { changed: false } }
+    const count = store.keepRejected(id, raw.text)
+    state.notice = `your edited transcript.json was rejected (${failure.message}); the previous history is used (kept as .state/rejected-${count}.json)`
+    return { result: { changed: false, failed: state.notice } }
+  }
+
   const sync = {
     get pending() { return state.pending },
-    refreshLog,
+    async refreshLog() {
+      let events
+      try { events = await session.readEvents(state.eventCursor) }
+      catch { return } // Only statistics are optional after recovery.
+      countEvents(events)
+    },
     serialize(task) {
       const run = tail.then(task, task)
       tail = run.then(() => undefined, () => undefined)
@@ -491,9 +508,7 @@ function createSync(store, session, host = {}) {
       if (!state.base) return this.adoptAcrossRestart()
       let raw = store.read(id)
       if (!raw || raw.sha === state.sha) return { changed: false }
-      const stableSha = state.sha
       for (let attempt = 0; ; attempt += 1) {
-        state.sha = raw.sha
         let edit
         try {
           edit = JSON.parse(raw.text)
@@ -503,36 +518,9 @@ function createSync(store, session, host = {}) {
           return { changed: false, failed: state.notice }
         }
         const base = Array.isArray(edit?.items) ? revisions.find(r => r.revision === edit.revision) : undefined
-        let committed
-        try {
-          if (!base) throw Error('stale edit')
-          committed = await applyEdit(base, edit, editHost(raw.sha))
-        } catch (error) {
-          const latest = store.read(id)
-          if (latest && latest.sha !== raw.sha) {
-            if (attempt < 2) { raw = latest; state.sha = raw.sha; continue }
-            // Leave the newer draft unacknowledged so the next build tries to adopt it again
-            // instead of exporting the old history over it.
-            state.sha = stableSha
-            state.notice = 'transcript.json changed while your edit was being checked; the newer draft was kept and the previous history is used for this request'
-            return { changed: false, failed: state.notice, superseded: true }
-          }
-          const count = store.keepRejected(id, raw.text)
-          state.notice = `your edited transcript.json was rejected (${error.message}); the previous history is used (kept as .state/rejected-${count}.json)`
-          return { changed: false, failed: state.notice }
-        }
-        if (!committed) {
-          // A concurrent writer may have replaced the file with a new valid draft while the
-          // no-op comparison ran; do not silently overwrite it with the old export.
-          const latest = store.read(id)
-          if (latest && latest.sha !== raw.sha) {
-            if (attempt < 2) { raw = latest; state.sha = raw.sha; continue }
-            state.sha = stableSha
-            state.notice = 'transcript.json changed while your edit was being checked; the newer draft was kept and the previous history is used for this request'
-            return { changed: false, failed: state.notice, superseded: true }
-          }
-          return { changed: false }
-        }
+        const { committed, retry, result } = await tryDraft(base, edit, raw, attempt)
+        if (retry) { raw = retry; continue }
+        if (result) return result
         state.pending = true
         // What to undo: the replacement node this adoption created, and the history it replaced.
         // Both come from the host's own export, so undo targets exactly the edit — nodes appended
@@ -553,8 +541,6 @@ function createSync(store, session, host = {}) {
       const head = session.surface.systemNodes[0]
       let raw = store.read(id)
       if (!raw) return { changed: false }
-      const stableSha = state.sha
-      state.sha = raw.sha
       if (!head || head.isEmpty) return { changed: false }
       const indexed = expandIndexed(session.deriveMessages()).slice(1)
       const items = indexed.map(entry => entry.item)
@@ -577,36 +563,13 @@ function createSync(store, session, host = {}) {
         }
         // The base is the committed prefix the file can speak for; everything after it is the tail
         // that arrived after that export and is kept by the replacement.
-        const rawEnd = aligned.through === 0 ? 0 : indexed[aligned.through - 1].at
+        const rawEnd = indexed[aligned.through - 1].at
         const base = { revision: parsed.revision ?? randomUUID(),
           nodes: session.surface.nodes.slice(0, rawEnd + 1),
           generation: session.surface.contentGeneration, items: items.slice(0, aligned.through), session }
-        let committed
-        try {
-          committed = await applyEdit(base, { ...parsed, revision: base.revision }, editHost(raw.sha))
-        } catch (error) {
-          const latest = store.read(id)
-          if (latest && latest.sha !== raw.sha) {
-            if (attempt < 2) { raw = latest; state.sha = raw.sha; continue }
-            state.sha = stableSha
-            state.notice = 'transcript.json changed while your edit was being checked; the newer draft was kept and the committed history is used for this request'
-            return { changed: false, failed: state.notice, superseded: true }
-          }
-          const count = store.keepRejected(id, raw.text)
-          state.notice = `transcript.json was rejected (${error.message}); the committed history is used `
-            + `(kept as .state/rejected-${count}.json)`
-          return { changed: false, failed: state.notice }
-        }
-        if (!committed) {
-          const latest = store.read(id)
-          if (latest && latest.sha !== raw.sha) {
-            if (attempt < 2) { raw = latest; state.sha = raw.sha; continue }
-            state.sha = stableSha
-            state.notice = 'transcript.json changed while your edit was being checked; the newer draft was kept and the committed history is used for this request'
-            return { changed: false, failed: state.notice, superseded: true }
-          }
-          return { changed: false }
-        }
+        const { committed, retry, result } = await tryDraft(base, { ...parsed, revision: base.revision }, raw, attempt)
+        if (retry) { raw = retry; continue }
+        if (result) return result
         state.base = base
         revisions.push(base)
         state.pending = true
@@ -621,6 +584,7 @@ function createSync(store, session, host = {}) {
     export() {
       const base = snapshot(session)
       const written = store.write(id, { revision: base.revision, items: base.items.map(view) })
+      state.rolledBack = false
       state.base = base
       state.sha = written.sha
       revisions.push(base)
@@ -668,8 +632,12 @@ function createSync(store, session, host = {}) {
      */
     async reconcile() {
       if (state.reconciled) return
+      const events = await session.readEvents(0)
+      this.restorePending(events)
+      countEvents(events)
       state.reconciled = true
-      const events = await refreshLog()
+    },
+    restorePending(events) {
       let applied
       for (let at = events.length - 1; at >= 0; at -= 1) {
         const event = events[at]
@@ -780,35 +748,15 @@ function createSync(store, session, host = {}) {
  * best-effort acceptance and rollback contract around the attempt. Nothing here rewrites the
  * session log or re-runs a tool.
  */
-function plugin(options = {}) {
-  const { isAgentLoopRequest, accept, resolve, sessions, preset, store: provided, status = true, attachments, workspace } = options
+function plugin({ isAgentLoopRequest, sessionOf, store, status = true, attachments, workspace }) {
   return { name: 'freehand-context', inject: ['llm'], apply(ctx) {
-    const store = provided ?? (ctx.get?.('freehandTranscript') ?? undefined)
     if (!store) throw Error('missing transcript store')
-    // A preset-scoped plugin must never act on another conversation. The binding is explicit: the
-    // durable preset id in the Session header, or a filter a test injects.
-    if (typeof accept !== 'function' && typeof sessions?.has !== 'function' && typeof preset !== 'string') {
-      throw Error('freehand-context needs a session binding: preset, sessions, or accept')
+    if (typeof sessionOf !== 'function' || typeof isAgentLoopRequest !== 'function') {
+      throw Error('freehand-context requires a scoped session lookup and agent loop predicate')
     }
     const forwarded = new WeakSet()
     const prepared = new WeakMap()
     const syncs = new WeakMap()
-
-    const sessionOf = id => {
-      if (typeof resolve === 'function') return resolve(id)
-      const direct = ctx.sessions?.get?.(id)
-      if (direct) return direct
-      const agent = ctx.agents?.get?.(id)
-      return agent?.session
-    }
-
-    // Whose conversation this is: the durable composition id, so a session composed by another
-    // preset is never expanded, never exported and never rolled back by this plugin.
-    const belongs = id => {
-      if (typeof accept === 'function') return accept(id)
-      if (typeof sessions?.has === 'function') return sessions.has(id)
-      return sessionOf(id)?.header?.agentPreset === preset
-    }
 
     const syncFor = session => {
       const known = syncs.get(session)
@@ -857,7 +805,8 @@ function plugin(options = {}) {
     }
 
     const build = async (request, session, sync) => {
-      await sync.refreshLog()
+      if (!sync.reconciled) await sync.reconcile()
+      else await sync.refreshLog()
       // After a rollback of an edit nobody accepted, the file still holds that edit: exporting the
       // restored history is the repair, so it is not adopted back.
       const adopted = !sync.rolledBack ? await sync.adopt() : undefined
@@ -889,8 +838,7 @@ function plugin(options = {}) {
     ctx.on('llm/stream', function (request, next) {
       if (forwarded.has(request)) return next()
       if (request.purpose !== undefined) return next()
-      if (typeof isAgentLoopRequest === 'function' && !isAgentLoopRequest(request)) return next()
-      if (!belongs(request.sessionId)) return next()
+      if (!isAgentLoopRequest(request)) return next()
       const session = sessionOf(request.sessionId)
       if (!session) return next()
       const sync = syncFor(session)
@@ -918,7 +866,6 @@ function plugin(options = {}) {
         const entry = await sync.serialize(async () => {
           const known = prepared.get(request) ?? (sync.built?.key === surfaceKey(session) ? sync.built : undefined)
           if (known) return known
-          if (!sync.reconciled) await sync.reconcile()
           return prepare()
         })
         if (!entry) {
@@ -939,7 +886,7 @@ function plugin(options = {}) {
     ctx.on('agent/request-finish', async ({ agent, turn, step, reason, signal }, next) => {
       if (reason.kind !== 'error' || signal?.aborted) return next()
       const session = agent?.session
-      if (!session || !belongs(session.id)) return next()
+      if (!session || sessionOf(session.id) !== session) return next()
       const sync = syncs.get(session)
       if (!sync) return next()
       const kind = classify(reason.failure)

@@ -30,10 +30,12 @@
 # Row names inside `config.plugins` are NOT anchored beside this file: the patch parser only turns
 # a relative name into a file URL for the rows it inserts at the top level, and a preset
 # declaration is one such row whose own `plugins` list is opaque to it. A nested relative name
-# would therefore resolve against the *profile* directory, so the two local rows name this
+# would therefore resolve against the *profile* directory, so the local rows name this
 # package instead (`@local/dsh-freehand-preset/<file>`), which resolves through the installed copy
 # from the profile and from an unpacked directory alike.
 - insert:
+    - id: freehand-settings
+      name: '@local/dsh-freehand-preset'
     - id: preset-freehand
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -66,7 +68,7 @@
               shell: true
             config:
               - id: bash-sandbox
-                name: '@deepseek-ai/dsh-bash-sandbox'
+                name: '@local/dsh-freehand-preset/bash-executor.cjs'
                 config:
                   maxTimeoutMs: 86400000
               - id: tool-bash

@@ -17,8 +17,7 @@ const { pathToFileURL } = require('node:url')
 
 const here = __dirname
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-freehand-shell-env-'))
-// Redirect the bundle fallback home before any bundle module is loaded. The test also passes an
-// explicit transcript root, so only this temp directory can be written.
+// Exercise the default transcript root without touching the user's home.
 process.env.DSH_HOME = path.join(root, 'home')
 const ambientTranscriptEnv = process.env.DSH_FREEHAND_TRANSCRIPT
 
@@ -87,6 +86,7 @@ async function main() {
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(name)
     await mount('sandbox-local')
+    await require('./test-helpers.cjs').mountSettings(ctx, root)
     await mount('sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
     await mount('pwsh-sandbox')
     await mount('tool-pwsh')
@@ -106,14 +106,14 @@ async function main() {
       plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'You are a synthetic standard agent.' } }],
     })
 
-    const transcriptRoot = path.join(root, 'freehand')
+    const transcriptRoot = path.join(root, 'home', 'freehand', 'transcripts')
+    process.env.DSH_HOME = path.relative(process.cwd(), path.join(root, 'home'))
     const declaration = readDeclaration()
     const freehandDefinition = () => ({
       id: declaration.id,
       name: declaration.name,
       order: declaration.order,
-      plugins: installedRows(declaration.plugins).map(row => row.id === 'freehand-context'
-        ? { ...row, config: { ...row.config, root: transcriptRoot } } : row),
+      plugins: installedRows(declaration.plugins),
     })
     const assertNotBroken = async label => {
       const listed = await ctx.agentPresets.list()

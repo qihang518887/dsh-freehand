@@ -23,7 +23,12 @@ async function safeRoot(dir) {
   try {
     if (await fs.realpath(dir) !== dir) return false
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) return false
+      if (entry.isSymbolicLink()) {
+        // Native discovery only reads directories and .md files. Never follow a
+        // linked directory or markdown file into discovery.
+        if (entry.name.endsWith('.md') || !(await fs.stat(path.join(dir, entry.name))).isFile()) return false
+        continue
+      }
       if (!entry.isDirectory()) continue
       const file = path.join(dir, entry.name, 'SKILL.md')
       if ((await stat(file))?.isSymbolicLink()) return false

@@ -55,4 +55,12 @@ class Scripted extends LlmAdapter {
   }
 }
 
-module.exports = { load, dsh, readDeclaration, installedRows, Scripted }
+async function mountSettings(ctx, root, withPlugin = true) {
+  for (const [name, config] of [['storage', {}], ['storage-json', { root: path.join(root, 'settings') }],
+    ['storage-domain', { backend: 'json' }]]) {
+    const mod = dsh(name)
+    await ctx.plugin(mod.default ?? mod, config)
+  }
+  if (withPlugin) await ctx.plugin(require('./bundle/settings.cjs'))
+}
+module.exports = { load, dsh, readDeclaration, installedRows, Scripted, mountSettings }

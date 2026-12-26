@@ -26,6 +26,12 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 - **Usage:** the status line separates the current estimate from the last measured input. DSH totals exclude auxiliary summaries and are not a bill.
 - **Timeouts:** 120 seconds by default, up to 24 hours via `timeoutMs`. No background job parameter. On Windows, child processes may survive cancellation or timeout.
 
+## Windows Bash selection
+
+In Plugins → FreeHand, the owner can save a local Git Bash or MSYS2 `bash.exe` path or restore automatic detection. An invalid override fails closed. Otherwise the executor checks the Host PATH, then uses a persisted scan result. If neither is available and no scan was attempted, the first Bash call enumerates fixed NTFS volumes once via PowerShell, without installing an index, changing PATH or elevating privileges. Access or script policy can prevent scanning. Only Rescan repeats the operation, even after failure or interruption. Rescanning does not clear your override.
+
+Discovery excludes WSL and WindowsApps aliases. On disk, only a standard Program Files Git installation is picked automatically; select other trusted candidates yourself. The layout check is not a signature check. Settings and scan results live in the Host storage domain, not in session history. Non-Windows systems use DSH's native shell unchanged.
+
 ## Optional initial context
 
 Disabled by default. Set `initialContext: true` under `freehand-context.config` in the preset declaration to include local DSH and shared agents user instructions and skill summaries in new sessions. This sends those instructions and skill paths to the model and stores them in editable history. The model reads matching files using Bash; no skill tool or watcher is added.
@@ -34,7 +40,7 @@ Disabled by default. Set `initialContext: true` under `freehand-context.config` 
 
 ## Install
 
-Version 0.1.4 targets DSH `^0.4.0-alpha.1`. Extract `local-dsh-freehand-preset-0.1.4.tgz`, then open **Plugins** > **Add plugin** and select
+Version 0.1.5 targets DSH `^0.4.0-alpha.1`. Extract `local-dsh-freehand-preset-0.1.5.tgz`, then open **Plugins** > **Add plugin** and select
 the extracted `package` directory. Keep the directory if linked. DSH may need network access
 to check dependencies. Restart when prompted before verifying the new version.
 
@@ -64,7 +70,9 @@ sessions and forks created from them use the fixed prompt from their first turn.
 | File | Purpose |
 | --- | --- |
 | `package.json` | Manifest: bundle patch, `engines.dsh`, display exports, peer DSH packages. |
-| `cordis.patch.yml` | Inserts the `preset-freehand` row: persona, isolated bash realm, tool mask, context plugin. |
+| `cordis.patch.yml` | Inserts the Host settings and the isolated FreeHand preset. |
+| `client.js`, `settings-remote.cjs`, `settings.cjs` | Plugin settings, owner-only API and persistent storage. |
+| `bash-path.cjs`, `bash-executor.cjs`, `scan-ntfs.ps1` | Windows executable selection, sandbox integration and one-shot MFT discovery. |
 | `plugin.cjs` | Host entry of the preset: transcript store, current-preset binding, expansion hook, prompt variables, and the shared managed-environment contributor. |
 | `context.cjs` | Snapshot/commit/expand logic and the `llm/stream` interception. |
 | `initial-context.cjs` | Optional, once-only local instructions and skill catalog. |

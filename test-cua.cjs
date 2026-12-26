@@ -64,6 +64,7 @@ async function main() {
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(name)
     await mount('sandbox-local')
+    await require('./test-helpers.cjs').mountSettings(ctx, root)
     await mount('sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
     await mount('pwsh-sandbox')
     await mount('tool-pwsh')

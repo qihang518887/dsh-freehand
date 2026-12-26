@@ -221,6 +221,7 @@ async function openContext() {
         : name === 'working-directory' ? { defaultDirectory: workspace } : {})
     }
     await mount('sandbox-local')
+    await require('./test-helpers.cjs').mountSettings(ctx, root)
     await mount('sandbox-policy', { mode: 'danger-full-access', workspaceRoot: workspace })
     await mount('pwsh-sandbox')
     await mount('tool-pwsh')
