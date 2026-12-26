@@ -20,6 +20,7 @@ module.exports = {
     const { isAgentLoopRequest } = dshRequire('@deepseek-ai/dsh-llm')
     const store = create(config.root ?? path.join(home, 'freehand', 'transcripts'))
     const preset = config.preset ?? 'freehand'
+    if (config.initialContext === true) require('./initial-context.cjs')(ctx, preset, config.trustedProjects)
     // Bound to this preset's own Sessions by the preset they currently run, not the creation
     // header: a blank session created as another preset can be switched here with the native
     // `select`, and one switched away must stop being ours. Disposing the bundle disposes the

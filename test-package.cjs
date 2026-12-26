@@ -26,7 +26,7 @@ const { load, dsh, Scripted } = require('./test-helpers.cjs')
 
 const here = __dirname
 const archive = process.argv[2] === undefined
-  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.3.tgz')
+  ? path.join(here, 'dist', 'local-dsh-freehand-preset-0.1.4.tgz')
   : path.resolve(process.argv[2])
 
 const { Context } = load('cordis')
@@ -71,8 +71,8 @@ function assertSelfContained(packageDir, manifest) {
   const shipped = files(packageDir)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', 'the archive declares its bundle patch')
   assert.ok(manifest.engines?.dsh, 'the bundle declares the DSH versions it supports')
-  for (const required of ['package.json', 'cordis.patch.yml', 'bash-login.cjs', 'plugin.cjs', 'tools-only.cjs',
-    'context.cjs', 'transcript.cjs', 'dsh-require.cjs', 'locale/en.json', 'locale/zh.json', 'icon.svg',
+  for (const required of ['package.json', 'cordis.patch.yml', 'plugin.cjs', 'tools-only.cjs',
+    'context.cjs', 'initial-context.cjs', 'transcript.cjs', 'dsh-require.cjs', 'locale/en.json', 'locale/zh.json', 'icon.svg',
     'docs/DETAIL.md', 'docs/DETAIL.zh.md', 'docs/preview.svg', 'LICENSE', 'NOTICE']) {
     assert.ok(shipped.includes(required), `the archive ships ${required}: ${shipped.join(', ')}`)
   }
@@ -96,7 +96,8 @@ function assertSelfContained(packageDir, manifest) {
   }
   // A local-directory install is a linked root, and the Host resolves its DSH packages only for
   // peers the package declares. Measured: without these, the linked form fails to resolve them.
-  for (const name of ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-bash-sandbox']) {
+  for (const name of ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-bash-sandbox', '@deepseek-ai/dsh-agent-instructions',
+    '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-skill-filesystem']) {
     assert.ok(manifest.peerDependencies?.[name],
       `the manifest must declare ${name} as a peer, or a linked-directory install cannot resolve it`)
   }
@@ -126,6 +127,9 @@ function install(packageDir, manifest, root, form) {
 
 /** Read the installed bundle through the Host, then boot it and exercise the preset. */
 async function exercise({ form, packageDir, manifest, home, profileDir, root }) {
+  process.env.DSH_HOME = home
+  process.env.DSH_AGENTS_HOME = path.join(root, 'user-agents')
+  fs.writeFileSync(path.join(home, 'AGENTS.md'), 'PACKAGE-USER-INSTRUCTIONS')
   const installAnchor = path.join(process.env.DSH_INSTALL_DIR, 'package.json')
   const appBoot = load('dsh-app-boot')
   const profile = appBoot.loadProfileDirectory('dsh', profileDir, installAnchor, { userLayer: false })
@@ -162,6 +166,7 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(ctx, name)
     await mount(ctx, 'sandbox-local')
+    await mount(ctx, 'skill')
     await mount(ctx, 'sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
     // The Host's own win32 rows, which the preset has to mask and override.
     await mount(ctx, 'pwsh-sandbox')
@@ -175,16 +180,15 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     // The production mount path for the declaration: the Loader imports the row it composed.
     const transcriptRow = declaration.plugins.find(row => row.id === 'freehand-context')
     assert.ok(transcriptRow, `[${form}] the declaration carries the context row`)
-    // The only thing the test redirects is where transcripts go: the installed default is the
-    // user's own $DSH_HOME/freehand, which a test may never write.
-    transcriptRow.config = { ...transcriptRow.config, root: transcriptRoot }
+    assert.equal(transcriptRow.config.initialContext, false)
+    transcriptRow.config = { ...transcriptRow.config, root: transcriptRoot, initialContext: form === 'link' }
     await ctx.loader.root.update(rows)
     const listed = await ctx.agentPresets.list()
     assert.equal(listed.find(row => row.id === 'freehand')?.broken, undefined,
       `[${form}] the installed declaration mounts without a broken row: ` + JSON.stringify(listed))
     // The declaration row imported through the Host's resolution from the installed package. Its
     // nested rows import inside the preset's own scope tree, so they are observed below through
-    // the objects they publish: the archive's executor subclass, tool mask and transcript store.
+    // the objects they publish: the native executor, tool mask and transcript store.
     const mounted = [...ctx.loader.entries()].map(entry => entry.options.name)
     assert.deepEqual(mounted, ['@deepseek-ai/dsh-agent-preset'],
       `[${form}] the Host imports the declaration row: ` + mounted.join(', '))
@@ -201,8 +205,8 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     const shell = ctx.agentPresets.serviceFor(handle.agent, 'shell')
     assert.deepEqual(shell?.program, { dialect: 'bash', executable: 'bash' },
       `[${form}] the installed preset runs its own bash executor, not the Host PowerShell one`)
-    assert.equal(shell?.constructor?.name, 'LoginBashExecutor',
-      `[${form}] the executor is the archive's bash-login subclass: ` + shell?.constructor?.name)
+    assert.equal(shell?.constructor?.name, 'SandboxBashExecutor',
+      `[${form}] the preset uses the native sandbox executor`)
 
     const run = async (command) => {
       adapter.plan.push(bashCall(command), say('done'))
@@ -217,8 +221,10 @@ async function exercise({ form, packageDir, manifest, home, profileDir, root }) 
     const hello = await run('echo INSTALLED-OK')
     assert.deepEqual(adapter.catalogs[0], ['bash'], `[${form}] the model sees exactly the bash tool`)
     assert.equal(output(hello).trim(), 'INSTALLED-OK', `[${form}] real bash ran from the installed package: ` + output(hello))
+    assert.equal(JSON.stringify(adapter.messages).includes('PACKAGE-USER-INSTRUCTIONS'), form === 'link',
+      'only the opted-in installation injects local user instructions')
     const login = await run('shopt -q login_shell && echo LOGIN || echo NOLOGIN')
-    assert.equal(output(login).trim(), 'LOGIN', `[${form}] the installed executor still runs bash -lc: ` + output(login))
+    assert.equal(output(login).trim(), 'NOLOGIN', `[${form}] the installed executor runs bash -c: ` + output(login))
     const quoted = await run(`printf '%s|' "a b" 'c"d' '$HOME'`)
     assert.equal(output(quoted).trim(), 'a b|c"d|$HOME|', `[${form}] quoting survives the installed executor: ` + output(quoted))
     const failed = await run('exit 9')

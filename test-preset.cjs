@@ -49,16 +49,8 @@ async function main() {
   const inner = shellGroup[0].config
   assert.deepEqual(inner.map(row => row.id), ['bash-sandbox', 'tool-bash'],
     'the group mounts the sandboxed Bash executor and the bash tool')
-  assert.deepEqual(inner.map(row => row.name), [PACKAGE + '/bash-login.cjs', '@deepseek-ai/dsh-tool-bash'],
-    'the local rows are subpaths of this package, which resolves from the installed copy')
-  // The executor must be the confining one: `dsh-bash-local` would run unconfined on every platform.
-  assert.ok(!inner.some(row => row.name === '@deepseek-ai/dsh-bash-local'),
-    'the preset must not fall back to the unconfined executor')
-  // The local row is a subclass, and it must extend the SANDBOX executor rather than replace it.
-  const loginSource = fs.readFileSync(path.join(bundleDir, 'bash-login.cjs'), 'utf8')
-  assert.match(loginSource, /extends SandboxBashExecutor/,
-    'the login-shell executor must extend the confining executor')
-  assert.ok(!/dsh-bash-local/.test(loginSource), 'it must not degrade to the unconfined executor')
+  assert.deepEqual(inner.map(row => row.name), ['@deepseek-ai/dsh-bash-sandbox', '@deepseek-ai/dsh-tool-bash'],
+    'use the native sandbox executor without wrapping Bash or bypassing confinement')
 
   // 2. Exactly one model-facing tool, and no compaction backend.
   const toolRows = rows.filter(row => /^tool-/.test(row.id))
@@ -79,6 +71,27 @@ async function main() {
 
   // 4. The declared composition really produces one tool over the preset's own bash.
   const root = fs.mkdtempSync(path.join(here, 'test-run-'))
+  process.env.DSH_HOME = path.join(root, 'home')
+  process.env.DSH_AGENTS_HOME = path.join(root, 'agents')
+  delete process.env.DSH_BUNDLED_SKILL_DIR
+  const project = path.join(root, 'repo', 'trusted project')
+  fs.mkdirSync(path.join(root, 'repo', '.git'), { recursive: true })
+  fixture(root, 'repo/.agents/skills/local/SKILL.md', '---\nname: local\ndescription: outside skill\n---\nOUTSIDE')
+  const unknown = path.join(root, 'other project')
+  function fixture(base, file, contents) {
+    fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true })
+    fs.writeFileSync(path.join(base, file), contents)
+  }
+  fixture(process.env.DSH_HOME, 'AGENTS.md', 'GLOBAL-INSTRUCTION')
+  fixture(process.env.DSH_HOME, 'skills/global/SKILL.md', '---\nname: global\ndescription: global skill\n---\nPRIVATE-BODY')
+  for (const dir of [project, unknown]) {
+    fixture(dir, 'AGENTS.md', 'PROJECT-INSTRUCTION')
+    fixture(dir, 'CLAUDE.md', 'FALLBACK-ONLY')
+    fixture(dir, '.agents/skills/local/SKILL.md', '---\nname: local\ndescription: project skill\n---\nLOCAL-BODY')
+    fixture(dir, '.agents/skills/hidden/SKILL.md', '---\nname: hidden\ndescription: hidden skill\ndisable-model-invocation: true\n---\nHIDDEN')
+  }
+  fs.mkdirSync(path.join(project, '.dsh', 'skills'), { recursive: true })
+  fs.symlinkSync(path.join(root, 'repo', '.agents', 'skills', 'local'), path.join(project, '.dsh', 'skills', 'escape'), 'junction')
   const ctx = new Context()
   // The launcher's resolution base: preset rows resolve `@deepseek-ai/*` from the installation.
   ctx.baseUrl = pathToFileURL(path.join(process.env.DSH_INSTALL_DIR, 'index.js')).href
@@ -89,6 +102,7 @@ async function main() {
     }
     for (const name of ['fs-local', 'working-directory', 'subprocess-local', 'shell-env']) await mount(ctx, name)
     await mount(ctx, 'sandbox-local')
+    await mount(ctx, 'skill')
     // The Desktop permission boundary, spelled out so the test states what it measures.
     await mount(ctx, 'sandbox-policy', { mode: 'danger-full-access', workspaceRoot: root })
     // The Host's own win32 rows. On POSIX the same rows are `bash-sandbox` + `tool-bash`.
@@ -101,15 +115,14 @@ async function main() {
     await ctx.plugin(Loader, {})
     ctx.loader.builtins.group = load('cordis-plugin-group').default
     await mount(ctx, 'agent-preset-registry', { default: 'freehand' })
-    // The transcript root is the one thing the test must redirect: the installed default is the
-    // user's own `$DSH_HOME/freehand`, and a test may never write there.
+    assert.equal(byId('freehand-context')[0].config.initialContext, false)
     const transcriptRoot = path.join(root, 'freehand')
     await ctx.agentPresets.register({
       id: 'freehand',
       name: 'FreeHand',
       order: 6,
       plugins: installedRows(rows).map(row => row.id === 'freehand-context'
-        ? { ...row, config: { ...row.config, root: transcriptRoot } }
+        ? { ...row, config: { ...row.config, root: transcriptRoot, initialContext: true, trustedProjects: [project] } }
         : row),
     })
     const listed = await ctx.agentPresets.list()
@@ -120,7 +133,7 @@ async function main() {
     ctx.llm.registerAdapter(['scripted'], adapter)
     const handle = await ctx.agents.create({
       sessionId: 'preset-test',
-      meta: { agentPreset: 'freehand' },
+      meta: { agentPreset: 'freehand', cwd: project },
       agentOptions: { provider: 'scripted', model: 'model-a' },
       setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'freehand') },
     })
@@ -136,6 +149,8 @@ async function main() {
       handle.agent.followup(createUserMessage({ source: { kind: 'user' }, content: text(command) }))
       await handle.agent.whenIdle()
       const events = await handle.agent.session.readEvents()
+      const reason = events.findLast(e => e.type === 'turn/end')?.data.reason
+      assert.equal(reason?.kind, 'completed', JSON.stringify(reason))
       return events.filter(event => event.type === 'tool/result').at(-1)?.data?.message
     }
     const output = message => message.content.map(block => block.text ?? '').join('')
@@ -149,17 +164,15 @@ async function main() {
     const pwd = await run('pwd')
     assert.match(output(pwd), /\//, 'pwd reports a POSIX path from Git Bash: ' + output(pwd))
 
-    // The original runs `bash -lc`; this preset must too, and nothing else about the contract moves.
-    const login = await run('shopt -q login_shell && echo LOGIN || echo NOLOGIN')
-    assert.equal(output(login).trim(), 'LOGIN',
-      'the command runs in a login shell, as the original runs it: ' + output(login))
+    const probe = await run('if shopt -q login_shell; then exit 1; fi; for cmd in grep sed awk head cat git; do command -v "$cmd" >/dev/null || exit 2; done; echo READY')
+    assert.equal(output(probe).trim(), 'READY', 'native non-login Bash resolves common commands: ' + output(probe))
     // Quoting survives verbatim: the command is one argv element, never re-parsed by a second shell.
     const quoting = await run(`printf '%s|' "a b" 'c"d' '$HOME' \`echo BACKTICK\``)
     assert.equal(output(quoting).trim(), `a b|c"d|$HOME|BACKTICK|`,
       'quotes, $ and backticks reach bash unchanged: ' + output(quoting))
     // Working directory is still the session workspace, and a failure is still reported, not thrown.
     const cwd = await run('pwd')
-    assert.equal(output(cwd).trim(), output(pwd).trim(), 'the working directory is unchanged by -lc')
+    assert.equal(output(cwd).trim(), output(pwd).trim(), 'the working directory is stable across commands')
     const failed = await run('exit 7')
     assert.match(output(failed), /\[exit code: 7\]/, 'the exit code still reaches the model: ' + output(failed))
     // The prompt names the managed shell variable; the real Bash resolves it to this session's
@@ -172,6 +185,39 @@ async function main() {
     const resolved = await run('printf \'%s\' "$DSH_FREEHAND_TRANSCRIPT"')
     assert.equal(output(resolved).trim(), transcript,
       'real Bash resolves the managed variable to this session\'s transcript file: ' + output(resolved))
+    const initial = adapter.messages.filter(m => m.source.kind === 'freehand-initial-context')
+    assert.equal(initial.length, 1, 'only the first step adds local context')
+    const block = output(initial[0])
+    assert.match(block, /GLOBAL-INSTRUCTION/)
+    assert.match(block, /PROJECT-INSTRUCTION/)
+    assert.match(block, /global skill/)
+    assert.match(block, /project skill/)
+    assert.doesNotMatch(block, /outside skill|hidden skill|PRIVATE-BODY|LOCAL-BODY|FALLBACK-ONLY/)
+    assert.ok(JSON.parse(fs.readFileSync(transcript)).items.some(m => m.id === initial[0].id))
+    const skillPath = block.match(/project skill \((.+)\)/)[1]
+    assert.match(output(await run(`cat '${skillPath}'`)), /LOCAL-BODY/)
+    const doc = JSON.parse(fs.readFileSync(transcript))
+    doc.items = doc.items.filter(m => m.id !== initial[0].id)
+    fs.writeFileSync(transcript, JSON.stringify(doc))
+    await run('echo EDITED')
+    assert.ok(!JSON.stringify(adapter.messages).includes('GLOBAL-INSTRUCTION'), 'deleted context is not reinjected')
+    const guest = await ctx.agents.create({
+      sessionId: 'untrusted', meta: { agentPreset: 'freehand', cwd: unknown },
+      agentOptions: { provider: 'scripted', model: 'model-a' },
+      setup: async agentCtx => { await ctx.agentPresets.mount(agentCtx, 'freehand') },
+    })
+    adapter.plan.push(say('done'))
+    guest.agent.followup(createUserMessage({ source: { kind: 'user' }, content: text('hello') }))
+    await guest.agent.whenIdle()
+    const guestContext = output(adapter.messages.find(m => m.source.kind === 'freehand-initial-context'))
+    assert.match(guestContext, /GLOBAL-INSTRUCTION/)
+    assert.match(guestContext, /global skill/)
+    assert.doesNotMatch(guestContext, /PROJECT-INSTRUCTION|project skill|FALLBACK-ONLY/)
+    assert.deepEqual(adapter.catalogs.at(-1), ['bash'])
+    const uiSkills = await ctx.skills.list({ scope: guest.agent, cwd: unknown })
+    assert.ok(!uiSkills.some(s => s.provider === 'freehand-local'), 'no extra provider remains for UI queries')
+    await guest.dispose()
+    console.log('PASS initial context: trusted directory only, no parent or link, Bash skill read, editable once, guest isolated')
 
     // The Host's own tool catalog is untouched, and a tool the Host registers later stays hidden.
     await mount(ctx, 'tool-todo', { allowParallelInProgress: true })

@@ -11,7 +11,7 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
   the native preset selector is owned by FreeHand from the selection onward; a session switched
   away stops being touched. Ownership follows the session's current effective preset (including
   recovery from the log), not the immutable creation header.
-- **Bash:** `bash -lc`, the way the original runs it, under the DSH permission policy. On Windows
+- **Bash:** native sandboxed `bash -c` under the DSH permission policy, without forcing a login shell. On Windows
   only **full access** works; the confined modes fail closed (see the note in `cordis.patch.yml`).
 - **History:** the model reads and writes `$DSH_HOME/freehand/transcripts/<hex session id>/transcript.json`
   with its own bash tool. The system prompt names the file through the fixed shell variable
@@ -26,9 +26,15 @@ A DSH bundle that adds one agent preset. The model gets the original FreeHand sy
 - **Usage:** the status line separates the current estimate from the last measured input. DSH totals exclude auxiliary summaries and are not a bill.
 - **Timeouts:** 120 seconds by default, up to 24 hours via `timeoutMs`. No background job parameter. On Windows, child processes may survive cancellation or timeout.
 
+## Optional initial context
+
+Disabled by default. Set `initialContext: true` under `freehand-context.config` in the preset declaration to include local DSH and shared agents user instructions and skill summaries in new sessions. This sends those instructions and skill paths to the model and stores them in editable history. The model reads matching files using Bash; no skill tool or watcher is added.
+
+`trustedProjects` defaults to `[]`. Only list canonical absolute working directories you trust. A match enables that exact directory's `AGENTS.md` (otherwise `CLAUDE.md`) and `.dsh/skills` and `.agents/skills`. No ancestor or descendant inherits trust. Linked project instruction files are ignored; a project skill root with a linked entry is skipped. Remote sessions get no initial block. This controls automatic discovery, not what full-access Bash can read.
+
 ## Install
 
-Extract `local-dsh-freehand-preset-0.1.3.tgz`, then open **Plugins** > **Add plugin** and select
+Version 0.1.4 targets DSH `^0.4.0-alpha.1`. Extract `local-dsh-freehand-preset-0.1.4.tgz`, then open **Plugins** > **Add plugin** and select
 the extracted `package` directory. Keep the directory if linked. DSH may need network access
 to check dependencies. Restart when prompted before verifying the new version.
 
@@ -61,8 +67,8 @@ sessions and forks created from them use the fixed prompt from their first turn.
 | `cordis.patch.yml` | Inserts the `preset-freehand` row: persona, isolated bash realm, tool mask, context plugin. |
 | `plugin.cjs` | Host entry of the preset: transcript store, current-preset binding, expansion hook, prompt variables, and the shared managed-environment contributor. |
 | `context.cjs` | Snapshot/commit/expand logic and the `llm/stream` interception. |
+| `initial-context.cjs` | Optional, once-only local instructions and skill catalog. |
 | `transcript.cjs` | Per-session transcript directory, atomic writes, rejected-edit retention. |
-| `bash-login.cjs` | `bash -lc` subclass of the sandboxed Bash executor. |
 | `tools-only.cjs` | Keeps only `bash` visible in this preset's scope: masks inherited tool names and projects out Agent-scoped registrations. |
 | `dsh-require.cjs` | Resolves a DSH package from the running Host. |
 | `locale/*.json` | Plugin Manager title, description and detail document. |

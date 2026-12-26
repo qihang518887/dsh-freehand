@@ -174,9 +174,16 @@ async function main() {
       during: () => session.append('user/message',
         { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: text('typed during failure') },
         { surfaceOp: 'append' }) })
+    // A recovered response can itself call Bash. Its new edit has its own recovery budget.
+    adapter.plan.push(bash(insertAfter(dir, 4, '  {"role":"user","content":[{"type":"text","text":"second-rejection"}]},'), 'Insert a new candidate'))
+    adapter.plan.push(refuse('INVALID_REQUEST', 422))
     adapter.plan.push(say('answer5'))
+    const beforeReject = adapter.calls.length
     const rejected = await turn(h, 'E')
     expectCompleted(rejected)
+    assert.equal(adapter.calls.length - beforeReject, 5, 'two tool calls, two refusals and a final response')
+    assert.ok(has(adapter.calls.at(-2).messages, 'second-rejection'))
+    assert.ok(!has(adapter.calls.at(-1).messages, 'second-rejection'))
     assert.ok(!has(adapter.calls.at(-1).messages, 'candidate'), 'the rejected candidate is not resent')
     assert.ok(has(adapter.calls.at(-1).messages, 'typed during failure'),
       'a message appended while the request failed survives the rollback')
@@ -331,4 +338,3 @@ async function main() {
 
 process.exitCode = 1
 main().then(() => { process.exitCode = 0 }, e => console.error(e))
-

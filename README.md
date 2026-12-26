@@ -1,6 +1,6 @@
 # dsh-freehand
 
-在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.3。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
+在 DeepSeek Harness 中使用 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 风格的极简预设。模型通过 Bash 编辑自己的上下文，原始会话记录仍然保留。非官方实验项目，当前版本 0.1.4，适用于 DSH `^0.4.0-alpha.1`。参见[许可](bundle/LICENSE)和[原版提示词署名](bundle/NOTICE)。
 
 ## 安装
 
@@ -11,6 +11,24 @@
 模型可在用户消息的 `content` 中添加 `{"type":"image","path":"assets/example.png"}`，读取当前本地工作目录内的图片。视觉模型接收原生附件，纯文本模型看到占位说明。状态行分开展示当前估算和上次实测；累计值取自 DSH 主请求统计，不含辅助摘要，不等于账单。
 
 **Windows 仅支持完全访问模式。** Bash 命令以当前用户权限执行，可能修改工作区外的文件。仅在可信环境使用，预设不会自行更改权限。
+
+0.1.4 直接使用 DSH 沙箱执行器的 `bash -c`，不再强制加载登录配置。仅在命令依赖登录环境时才需要显式运行 `bash -lc`。拒收恢复使用新版 `agent/request-finish`，同一步最多恢复一次；同轮后续 Bash 产生的新改稿可以独立恢复。使用 DSH 0.3 的用户请保留 0.1.3。
+
+### 可选：首条指令与技能目录
+
+默认不开启。需要时在预设声明的 `freehand-context` 行下配置以下字段，重新加载后新建会话：
+
+```yaml
+config:
+  preset: freehand
+  status: true
+  initialContext: true
+  trustedProjects: ['D:/work/example']
+```
+
+- 开启后将 DSH 和共享 agents 用户目录的 `AGENTS.md`、允许模型调用的本地技能摘要及路径随首个用户请求发送，单独存入可编辑历史。正文由模型自行用 Bash 读取。删除后不自动补回，不监听目录变化。
+- `trustedProjects` 默认空。只信任列出的、本机解析后的绝对工作目录，父子目录不继承。仅在匹配时读取当前目录 `AGENTS.md`（不存在才选 `CLAUDE.md`）、`.dsh/skills` 和 `.agents/skills`。跳过链接指令文件；项目技能目录或其中的技能入口有链接时跳过对应技能根。与原版不同，不向上收集父目录指令。远程执行会话不注入。
+- 这是自动加载范围，不是文件访问沙箱。请勿把个人路径提交到公共仓库；不要在指令或技能描述里放凭据。
 
 ### 从 0.1.2 或更早版本升级：不迁移旧会话
 
@@ -54,13 +72,13 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\pack.cjs
 rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 ```
 
-- 产物：`dist/local-dsh-freehand-preset-0.1.3.tgz`（17 个文件）。
+- 产物：`dist/local-dsh-freehand-preset-0.1.4.tgz`（17 个文件）。
 - 归档用固定 mtime/mode/顺序写入，同一份 `bundle/` 两次构建字节一致；SHA256 只反映内容。
-- 当前产物 SHA256：`bb7b5551806abe6cd636ffc135d03f2ff009249d7b38f41406f03b180cd90b5e`（26,805 字节）。改动 `bundle/` 后必须重打包并更新这一行。
-- `test-package.cjs` **只读最终 `.tgz`**：解包到临时目录，装进合成 profile，再走真实 `loadProfileDirectory` → `PluginPackages`（宿主自身模块解析）→ Loader 导入 → `@deepseek-ai/dsh-agent-preset` 注册 → 建会话跑 `bash -lc` 并编辑 transcript。两种安装形态都跑：`copy`（tarball 安装，包在 profile 内）和 `link`（本地目录安装，包是链接根）。
+- 当前产物 SHA256：`b77c9bb9564ff9d9d0db7788725a2ca8695225153af1a6d962fb6ac4f2354b40`（27,869 字节）。改动 `bundle/` 后必须重打包并更新这一行。
+- `test-package.cjs` **只读最终 `.tgz`**：解包到临时目录，装进合成 profile，再走真实 `loadProfileDirectory` → `PluginPackages`（宿主自身模块解析）→ Loader 导入 → `@deepseek-ai/dsh-agent-preset` 注册 → 建会话跑 `bash -c` 并编辑 transcript。`copy` 验证默认关闭，`link` 验证显式开启首条指令。
 - 收到 `.tgz` 后请先解压，在 **Plugins** > **Add plugin** 里选择解压出的 `package/` 目录。
 
-安装形态影响依赖解析，这是实测结论：`copy` 形态下宿主会把裸 `@deepseek-ai/dsh-*` 请求路由到安装目录；`link` 形态下包是链接根，宿主只按 `peerDependencies` 声明过的名字路由。因此 `package.json` 必须声明 `@deepseek-ai/dsh-llm` 和 `@deepseek-ai/dsh-bash-sandbox` 为 peer，`test-package.cjs` 对此有断言。`dsh-require.cjs` 依次尝试裸请求、`DSH_INSTALL_DIR`、自身目录。
+链接安装时宿主按 `peerDependencies` 声明的名字路由，`test-package.cjs` 检查所需的宿主依赖。`dsh-require.cjs` 依次尝试裸请求、`DSH_INSTALL_DIR`、自身目录。
 
 预设声明里的本地行名必须是本包子路径（`@local/dsh-freehand-preset/plugin.cjs` 等），不能用 `./plugin.cjs`：补丁解析器只把**顶层**插入行的相对名转成文件 URL，`config.plugins` 里的相对名会被当作相对 profile 目录解析。
 
@@ -77,7 +95,7 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 
 原生 `deriveMessages()` 仍看到占位消息，不等于下游展开后的请求。FreeHand 将自行估算上下文、处理溢出。离线测试挂载实际重试和用量模块，核对模拟限流、模型切换和返回用量，不代表真实费用或签名已经验证。重新调度会再次经过流式监听器，完整桌面插件共存、真实认证和附件仍待验证。
 
-离线图片测试验证原生附件引用与请求序列化，不代表真实识图。导出过滤消息来源和供应商回放状态；模拟 API 拒收时仅恢复候选所替换的部分，保留新增消息。并发多进程编辑和本版本真实桌面端到端行为尚未验收。
+离线图片测试验证原生附件引用、请求序列化、切换到合成远端不打开本机图片，以及读取期间单次和持续抢写保留新稿，不代表真实识图、远端联机或跨进程压力测试。导出过滤消息来源和供应商回放状态；模拟 API 拒收时仅恢复候选所替换的部分，保留新增消息。本版本真实桌面端到端行为尚未验收。
 
 0.1.3 的变量注入只覆盖本地 shell 执行器；远程 exec-host 路径不传本地 shellEnv，不保证 `$DSH_FREEHAND_TRANSCRIPT` 可用。旧会话不迁移，升级前备份与新会话边界见上文。
 
@@ -91,7 +109,7 @@ rtk bypass "$env:DSH_NODE_EXECUTABLE" .\test-package.cjs
 | `plugin.cjs` | 预设的宿主入口：transcript 存储、按当前有效预设绑定会话、展开钩子、两个提示词变量，以及跨预设修订共享的 shellEnv 变量贡献者。 |
 | `context.cjs` | 快照/提交/展开与 `llm/stream` 拦截。 |
 | `transcript.cjs` | 每会话目录、原子写、拒收文件留存。 |
-| `bash-login.cjs` | `bash -lc` 的沙箱执行器子类。 |
+| `initial-context.cjs` | 可选的首条指令与本地技能目录。 |
 | `tools-only.cjs` | 通过 `setHosts()` 限定 FreeHand 的工具列表和调用入口，只放行 `bash`，不改变宿主或其他预设的工具。 |
 | `dsh-require.cjs` | 从运行中的宿主解析 DSH 包。 |
 | `locale/`、`icon.svg`、`docs/` | 插件管理器的标题、说明、详情页与图标。 |

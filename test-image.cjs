@@ -6,7 +6,7 @@
 // bad, oversized, escaping or forged images without changing history or storage.
 //
 // Only the model transport is scripted; the preset composition, real Git Bash, attachment store,
-// session persistence (JSONL or --sqlite) and DeepSeek wire serializer are the installed rc.3 ones.
+// session persistence (JSONL or --sqlite) and DeepSeek wire serializer come from the installed DSH.
 // All data lives in an isolated OS temp directory. No network, real session or model is used.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -533,6 +533,82 @@ async function main() {
     for (const token of badTokens) assert.ok(!JSON.stringify(raw).includes(token), 'rejected content must not enter the raw session log: ' + token)
     assert.deepEqual(nativeRefsInItems(exportedItems()), [refBlue], 'after all refusals the valid image history is intact')
     assert.deepEqual(imageRefs(adapter.calls.at(-1).messages), [refBlue])
+
+    // ---- 9b. Same local path, different execution host. No remote shell or network needed. ----
+    const directories = ctx.get('workingDirectory')
+    const remote = { id: 'offline-remote', cwd: '/project' }
+    const localImage = fs.realpathSync(path.join(workspace, 'assets', 'alpha.png'))
+    const draft = item => {
+      const doc = JSON.parse(fs.readFileSync(transcriptFile, 'utf8'))
+      doc.items.push(item)
+      return JSON.stringify(doc)
+    }
+    const imageDraft = label => draft(appendImage(label, [{ type: 'image', path: 'assets/alpha.png' }]).ops[0].item)
+    const open = fs.promises.open
+    let opens = 0
+    let onOpen
+    fs.promises.open = async (file, ...args) => {
+      if (file === localImage) {
+        opens++
+        onOpen?.()
+      }
+      return open(file, ...args)
+    }
+    try {
+      await directories.setHost(agent.agent, remote)
+      assert.deepEqual(directories.host(s), remote)
+      assert.equal(directories.get(s), workspace)
+      const objects = objectFiles()
+      fs.writeFileSync(transcriptFile, imageDraft('remote draft'))
+      adapter.plan.push(say('remote-ok'))
+      turn = await sendTurn('Check isolation')
+      assert.equal(opens, 0, 'remote session must not open the local image')
+      assert.deepEqual(objectFiles(), objects)
+      assert.match(textBlocks(turn.calls[0].messages).at(-1), /image edits need a session workspace directory/)
+      assert.deepEqual(imageRefs(turn.calls[0].messages), [refBlue])
+      assert.ok(!JSON.stringify(turn.events).includes('remote draft'))
+
+      // ---- 9c. Local positive control: replace the draft during the first image open. ----
+      await directories.setHost(agent.agent, null)
+      assert.equal(directories.host(s), undefined)
+      const newer = draft({ role: 'user', content: text('newer draft') })
+      onOpen = () => { if (opens === 1) fs.writeFileSync(transcriptFile, newer) }
+      fs.writeFileSync(transcriptFile, imageDraft('superseded draft'))
+      const rejected = rejectedCount()
+      adapter.plan.push(say('race-ok'))
+      turn = await sendTurn('Check concurrent edit')
+      assert.ok(opens > 0, 'local session opens the same image and triggers the racing write')
+      assert.ok(userMessage(turn.calls[0].messages, 'newer draft'), 'a single racing write is adopted immediately')
+      assert.ok(userMessage(exportedItems(), 'newer draft'))
+      assert.deepEqual(imageRefs(turn.calls[0].messages), [refBlue])
+      assert.ok(!JSON.stringify(turn.events).includes('superseded draft'))
+
+      // Continuous writes exhaust the retry budget. Leave the last version for the next request.
+      const base = JSON.parse(fs.readFileSync(transcriptFile, 'utf8'))
+      let latest
+      onOpen = () => {
+        const item = appendImage(`racing ${opens}`, [{ type: 'image', path: 'assets/alpha.png' }]).ops[0].item
+        latest = JSON.stringify({ ...base, items: [...base.items, item] })
+        fs.writeFileSync(transcriptFile, latest)
+      }
+      onOpen()
+      adapter.plan.push(say('busy-ok'))
+      turn = await sendTurn('Check continuous edits')
+      assert.ok(fs.readFileSync(transcriptFile, 'utf8') === latest, 'the latest draft survives byte for byte')
+      assert.equal(rejectedCount(), rejected)
+      assert.match(textBlocks(turn.calls[0].messages).at(-1), /newer draft was kept/)
+      assert.deepEqual(imageRefs(turn.calls[0].messages), [refBlue])
+      assert.ok(!JSON.stringify(turn.events).includes('racing '))
+    } finally {
+      fs.promises.open = open
+    }
+    adapter.plan.push(say('adopted'))
+    turn = await sendTurn('Continue after edit')
+    assert.ok(userMessage(turn.calls[0].messages, `racing ${opens}`))
+    assert.ok(userMessage(turn.calls[0].messages, 'Check continuous edits'))
+    assert.deepEqual(imageRefs(turn.calls[0].messages), [refBlue, refAlpha])
+    await editTurn('remove racing image', 'Clean up', { ops: [{ op: 'removeItem', text: `racing ${opens}` }] })
+    console.log('PASS remote isolation and concurrent edit: no local open, newer draft kept then adopted')
 
     // ---- 10. Restart: resume rebuilds the context from the persisted log; image still arrives. ----
     const eventsBeforeRestart = await s.readEvents()

@@ -1,6 +1,6 @@
 'use strict'
 // Offline A2 regression: the status line the model actually receives on every FreeHand request.
-// Real DSH rc.3 services (agent loop, retry, token meter, session projections, persistence JSONL or
+// Installed DSH services (agent loop, retry, token meter, session projections, persistence JSONL or
 // SQLite) run with a scripted model. Only the model transport is synthetic; no network, real
 // session or real model is used.
 const assert = require('node:assert/strict')
@@ -296,7 +296,7 @@ async function main() {
       .filter(e => e.type === 'llm/retry' || e.type === 'llm/retry-started').length
 
     // ---- 6. Overflow recovery: one tool-free summary condenses history, then the retry succeeds.
-    // The failed attempt's usage follows DSH's native projection (replaced once the retry succeeds);
+    // The native projection counts a finished failed attempt and the successful retry separately;
     // the auxiliary summary usage is not part of the native cumulative value. ----
     const uOver = { inputTokens: 70, outputTokens: 0, cacheReadTokens: 20, cacheWriteTokens: 11 }
     const u8 = { inputTokens: 65, outputTokens: 4, cacheReadTokens: 15, cacheWriteTokens: 2 }
@@ -310,7 +310,6 @@ async function main() {
     assert.equal(calls[0].turn, 8)
     status = expectStatus(calls[0], { turn: 8, window: 128000, totals: mainUsage, measured: promptInput(u7) })
     // At the retry request, native tokenUsage still holds the failed attempt's reported usage.
-    const failBuckets = add(zero(), uOver)
     assert.equal(calls[1].turn, 8, 'the auxiliary summary does not advance the turn number')
     expectStatus(calls[1], { turn: 8, window: 128000, totals: add(mainUsage, uOver), measured: promptInput(uOver) })
     assert.ok(reminderOf(calls[1]).includes('oldest part was condensed'), 'the summary notice accompanies the status line')
@@ -319,12 +318,10 @@ async function main() {
       retryEventsBeforeOverflow, 'a FreeHand-triggered overflow retry writes no native llm retry event')
     assert.equal(eventsAfterSummary.filter(e => e.type === 'assistant/message').length, acceptedResponses + 1,
       'the auxiliary summary adds no assistant/message event of its own')
-    // Once the retry succeeds, native tokenUsage replaces the failed same-step attempt with u8.
-    mainUsage = add(mainUsage, u8)
+    mainUsage = add(add(mainUsage, uOver), u8)
     assert.deepEqual(project(h).tokenUsage, mainUsage,
-      'native tokenUsage replaces the failed overflow attempt and omits the auxiliary summary call')
+      'native tokenUsage counts both finished attempts once and omits the auxiliary summary call')
     acceptedResponses += 1
-    assert.ok(failBuckets.cacheWriteTokens === 11)
 
     // The next turn reports the accepted retry's native cumulative usage without adding summary usage.
     const u9 = { inputTokens: 30, outputTokens: 3, cacheReadTokens: 10, cacheWriteTokens: 0 }

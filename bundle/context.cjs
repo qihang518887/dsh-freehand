@@ -932,21 +932,20 @@ function plugin(options = {}) {
     // The loop's own failure seam: only a provider refusing the request is an edit problem, and
     // undoing that edit is the fix. Transport, rate-limit and cancellation
     // failures keep the candidate and let the ordinary retry machinery decide.
-    // FreeHand's direct overflow retry does not append llm/retry-started: native tokenUsage keeps
-    // counting normal (llm-retry) failed attempts separately, while an overflow retry replaces its
-    // failed turn/step buckets with the successful message. Display the native result as-is; do not
-    // add the replaced overflow attempt again.
-    const attempts = new WeakMap()
-    ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
-      if (signal?.aborted) return next()
+    // DSH counts finished attempts with usage even without llm/retry-started. Never add them here.
+    // A successful recovery may ask Bash to edit again before the agent goes idle.
+    // Bound resends per step, not per agent run: each new edit can be rejected independently.
+    const recoveredStep = new WeakMap()
+    ctx.on('agent/request-finish', async ({ agent, turn, step, reason, signal }, next) => {
+      if (reason.kind !== 'error' || signal?.aborted) return next()
       const session = agent?.session
       if (!session || !belongs(session.id)) return next()
       const sync = syncs.get(session)
       if (!sync) return next()
-      const kind = classify(failure)
+      const kind = classify(reason.failure)
       if (kind !== 'rejected' && kind !== 'overflow') return next()
-      const used = attempts.get(agent) ?? 0
-      if (used >= 1) return next()
+      const previous = recoveredStep.get(agent)
+      if (previous?.turn === turn && previous.step === step) return next()
       let recovered = false
       if (sync.pending) recovered = sync.revert(kind)
       // Nothing was edited, so there is nothing to undo: an oversized request gets one bounded
@@ -954,10 +953,9 @@ function plugin(options = {}) {
       else if (kind === 'overflow') recovered = await sync.summarize(ctx.llm, signal)
       else return next()
       if (!recovered) return next()
-      attempts.set(agent, used + 1)
+      recoveredStep.set(agent, { turn, step })
       return { kind: 'retry' }
     })
-    ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') attempts.delete(agent) })
   } }
 }
 

@@ -30,7 +30,7 @@
 # Row names inside `config.plugins` are NOT anchored beside this file: the patch parser only turns
 # a relative name into a file URL for the rows it inserts at the top level, and a preset
 # declaration is one such row whose own `plugins` list is opaque to it. A nested relative name
-# would therefore resolve against the *profile* directory, so the three local rows name this
+# would therefore resolve against the *profile* directory, so the two local rows name this
 # package instead (`@local/dsh-freehand-preset/<file>`), which resolves through the installed copy
 # from the profile and from an unpacked directory alike.
 - insert:
@@ -66,9 +66,7 @@
               shell: true
             config:
               - id: bash-sandbox
-                # `bash -lc`, as the original runs it. DSH hardcodes `-c` in both executors and
-                # takes no flag for it, so this subclass changes only that flag; see bash-login.cjs.
-                name: '@local/dsh-freehand-preset/bash-login.cjs'
+                name: '@deepseek-ai/dsh-bash-sandbox'
                 config:
                   maxTimeoutMs: 86400000
               - id: tool-bash
@@ -86,3 +84,6 @@
               # never expanded, exported or rolled back.
               preset: freehand
               status: true
+              # Opt in to local user instructions and skill summaries; never infer project trust.
+              initialContext: false
+              trustedProjects: []
